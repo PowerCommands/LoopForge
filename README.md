@@ -3,19 +3,21 @@ Create simple loop ideas
 
 ## Run the app
 
-1. Install dependencies:
+1. Use Node.js 22.24.0 and install the locked dependencies. With nvm, run
 
 ```bash
-npm install
+nvm install
+nvm use
+npm ci
 ```
 
-2. Start the development server:
+2. Start the development server on localhost.
 
 ```bash
 npm run dev
 ```
 
-3. Build for production:
+3. Build for production.
 
 ```bash
 npm run build
@@ -25,25 +27,32 @@ Loop Forge is a small React + TypeScript + Vite app that generates one short loo
 
 ## Docker
 
-Build the production image:
+The `build` stage uses `node:22.24.0-alpine` to compile the Vite app.
+The `runtime` stage serves the generated files with `nginx:1.27-alpine`.
+Node.js and npm stay in the builder. Keep the Dockerfile and `.nvmrc`
+versions aligned with the Node.js minimum in `package.json` and its lockfile.
+
+To refresh the base images, verify the builder version and rebuild the runtime, run
 
 ```bash
-docker build -t loop-forge:local .
+docker build --pull --no-cache --target build -t loop-forge:builder .
+docker run --rm loop-forge:builder node --version
+docker build --pull --no-cache --target runtime -t loop-forge:local .
+docker run --rm loop-forge:local nginx -t
 ```
 
-Run the container and publish it on port 8080:
+Run the container locally on port 8080.
 
 ```bash
-docker run --rm -p 8080:80 loop-forge:local
+docker run --rm -p 127.0.0.1:8080:80 loop-forge:local
 ```
 
 Then open `http://localhost:8080`.
 
-The Docker image uses a multi-stage build:
-- `node:20-alpine` builds the Vite app
-- `nginx:1.27-alpine` serves the generated static files
+## Publish Docker container with Dockube
 
-## Publish Docker container with Dockube 
+This command builds from the remote repository. Publish only after verification
+and deployment approval. Record the current production image digest for rollback.
 
 ```bash
 build https://github.com/PowerCommands/LoopForge.git "loop-forge" --publish --platform=linux/amd64

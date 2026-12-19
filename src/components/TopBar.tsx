@@ -39,6 +39,7 @@ export function TopBar({ status, volume, activeView, onVolumeChange, onViewChang
               value={Math.round(volume * 100)}
               onChange={(event) => onVolumeChange(Number(event.target.value) / 100)}
               aria-label="Volume"
+              title="Listening volume only. WAV files use a separate export level."
               className="h-1.5 w-28 cursor-pointer accent-primary"
             />
           </label>

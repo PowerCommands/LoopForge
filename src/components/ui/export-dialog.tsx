@@ -10,16 +10,16 @@ interface ExportDialogProps {
   open: boolean;
   title: string;
   description: string;
-  isSubmitting?: boolean;
+  isExportingWav: boolean;
   onClose: () => void;
-  onDownload: (format: ExportFormat) => Promise<void> | void;
+  onDownload: (format: ExportFormat) => void;
 }
 
 export function ExportDialog({
   open,
   title,
   description,
-  isSubmitting = false,
+  isExportingWav,
   onClose,
   onDownload,
 }: ExportDialogProps) {
@@ -39,22 +39,18 @@ export function ExportDialog({
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isSubmitting) {
+      if (event.key === "Escape") {
         onClose();
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isSubmitting, onClose, open]);
+  }, [onClose, open]);
 
   if (!open) {
     return null;
   }
-
-  const handleDownload = async () => {
-    await onDownload(format);
-  };
 
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-center justify-center px-4 py-8">
@@ -62,11 +58,7 @@ export function ExportDialog({
         type="button"
         className="absolute inset-0 bg-[rgba(15,16,32,0.68)] backdrop-blur-sm"
         aria-label="Close export dialog"
-        onClick={() => {
-          if (!isSubmitting) {
-            onClose();
-          }
-        }}
+        onClick={onClose}
       />
       <div
         role="dialog"
@@ -99,18 +91,18 @@ export function ExportDialog({
               Export format
             </label>
             <div className="mt-3 max-w-[220px]">
-              <Select id="export-format" value={format} onChange={(event) => setFormat(event.target.value as ExportFormat)} disabled={isSubmitting}>
-                <option value="wav">WAV</option>
+              <Select id="export-format" value={format} onChange={(event) => setFormat(event.target.value as ExportFormat)}>
+                <option value="wav" disabled={isExportingWav}>{isExportingWav ? "WAV (export in progress)" : "WAV"}</option>
                 <option value="midi">MIDI</option>
               </Select>
             </div>
           </div>
           <div className="flex flex-wrap justify-end gap-3">
-            <Button type="button" variant="secondary" onClick={onClose} disabled={isSubmitting}>
+            <Button type="button" variant="secondary" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="button" onClick={handleDownload} disabled={isSubmitting}>
-              {isSubmitting ? "Exporting..." : "Download"}
+            <Button type="button" onClick={() => onDownload(format)} disabled={format === "wav" && isExportingWav}>
+              Download
             </Button>
           </div>
         </div>

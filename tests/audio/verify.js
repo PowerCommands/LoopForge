@@ -1,0 +1,235 @@
+import { playbackEngine as engine } from "../../src/playback/transport";
+import { audioBufferToWavBlob, renderArrangementToAudioBuffer, renderCurrentLoopToAudioBuffer } from "../../src/audio/exportWav";
+import { getPerformanceEvents } from "../../src/music/performance";
+import { DEFAULT_SETTINGS } from "../../src/music/constants";
+import { generateLoop } from "../../src/music/generator";
+import { rate, check, compare, readWav } from "./measure";
+
+const muted = { chords: false, melody: false, bass: false, drums: false };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function fixture(groove, tempo, length) {
+  return generateLoop({
+    ...DEFAULT_SETTINGS, tempo, length,
+    sequence: { ...DEFAULT_SETTINGS.sequence, groove },
+  }, 42023);
+}
+
+// Intercept only this isolated page's destination connection and source start
+// calls. No test hooks, recorder or special clock in the production engine.
+async function installRecorder(loop) {
+  let context, tap, through = 0;
+  const connect = AudioNode.prototype.connect;
+  const start = AudioBufferSourceNode.prototype.start;
+  const attacks = [];
+  let blocks = [];
+  AudioNode.prototype.connect = function (destination, ...args) {
+    if (this.context instanceof AudioContext && destination === this.context.destination) {
+      context = this.context;
+      if (tap && this !== tap) destination = tap;
+    }
+    return connect.call(this, destination, ...args);
+  };
+  AudioBufferSourceNode.prototype.start = function (when, ...args) {
+    if (this.context instanceof AudioContext) attacks.push(Math.round(when * rate));
+    return start.call(this, when, ...args);
+  };
+  await engine.play(loop, muted);
+  engine.stop();
+  check(context.sampleRate === rate, "Unexpected live sample rate");
+  await context.audioWorklet.addModule("/tests/audio/capture.js");
+  tap = new AudioWorkletNode(context, "capture", { numberOfInputs: 2, channelCount: 2, channelCountMode: "explicit" });
+  const sync = context.createConstantSource();
+  sync.connect(tap, 0, 1);
+  const anchor = Math.ceil((context.currentTime + 0.1) * rate);
+  sync.start(anchor / rate);
+  sync.stop((anchor + 480) / rate);
+  tap.port.onmessage = ({ data }) => {
+    data.frame += anchor;
+    blocks.push(data);
+    through = data.frame + 128;
+  };
+  tap.connect(context.destination);
+  while (!through) await sleep(20);
+
+  return {
+    attacks,
+    reset() {
+      attacks.length = 0;
+      blocks = [];
+    },
+    async read(first, length) {
+      while (through < first + length) await sleep(20);
+      const audio = [new Float32Array(length), new Float32Array(length)];
+      let prev = -1;
+      for (const { frame, channels } of blocks) {
+        check(prev < 0 || frame === prev + 128, `Bad worklet frames ${prev} and ${frame}`);
+        prev = frame;
+        const offset = frame - first;
+        if (offset >= length || offset + 128 <= 0) continue;
+        channels.forEach((samples, i) => {
+          audio[i].set(samples.subarray(Math.max(0, -offset), length - offset), Math.max(0, offset));
+        });
+      }
+      return audio;
+    },
+    async silence() {
+      const first = Math.ceil((context.currentTime + 0.02) * rate);
+      const audio = await this.read(first, 4800);
+      check(audio.every((channel) => channel.every((value) => value === 0)), "Leaked audio after stop or mute");
+    },
+  };
+}
+
+function expectedTiming(loops) {
+  const starts = [];
+  let seconds = 0;
+  for (const loop of loops) {
+    const beat = 60 / loop.settings.tempo;
+    for (const { time, velocity } of getPerformanceEvents(loop)) {
+      if (velocity > 0) starts.push(Math.round((seconds + time * beat) * rate));
+    }
+    seconds += loop.totalBeats * beat;
+  }
+  return { starts, frames: Math.round(seconds * rate) };
+}
+
+async function exportBytes(loops, arrangement) {
+  const buffer = arrangement
+    ? await renderArrangementToAudioBuffer(loops.map((loop) => ({ loop })))
+    : await renderCurrentLoopToAudioBuffer(loops[0]);
+  return (await audioBufferToWavBlob(buffer)).arrayBuffer();
+}
+
+export async function verify(rows) {
+  const straight = fixture("straight", 165, 2);
+  const swing = fixture("swing", 137, 2);
+  const triplet = fixture("triplet", 174, 4);
+  swing.melody.push(
+    { id: "sustain", pitch: 62, time: 1 / 3, duration: 4.12, velocity: 0.42 },
+    { id: "repeat", pitch: 62, time: 0.6923, duration: 0.17, velocity: 0.61 },
+  );
+  const slow = fixture("swing", 83, 2);
+  slow.melody.push({ id: "last", pitch: 60, time: 7.5, duration: 0.5, velocity: 0.63 });
+
+  const requests = new Map();
+  const fetchSample = window.fetch;
+  window.fetch = (url, ...args) => {
+    if (typeof url === "string" && url.startsWith("/samples/")) {
+      requests.set(url, (requests.get(url) || 0) + 1);
+      if (url.endsWith("kick.wav") && requests.get(url) === 1) return Promise.resolve(new Response("", { status: 503 }));
+    }
+    return fetchSample(url, ...args);
+  };
+  try {
+    const failed = await exportBytes([straight]).catch((error) => error.message);
+    check(typeof failed === "string" && failed.includes("kick.wav"), "Missing kick must fail visibly");
+    await Promise.all([engine.preload(), engine.preload()]);
+    const recorder = await installRecorder(straight);
+
+    async function run(name, loops, arrangement = false) {
+      recorder.reset();
+      const { starts, frames } = expectedTiming(loops);
+      const gain = 0.37;
+      engine.setVolume(gain);
+      let ended = 0;
+      if (arrangement) await engine.playArrangement(loops.map((loop) => ({ loop })), () => ended++);
+      else await engine.play(loops[0]);
+      const origin = recorder.attacks[0] - starts[0];
+      const before = performance.now();
+      const bytes = await exportBytes(loops, arrangement);
+      const renderMs = Math.round(performance.now() - before);
+      const wav = readWav(bytes);
+      const length = wav[0].length;
+      // These arrangements have a held piano note ending exactly at the
+      // endpoint. A full piano release should extend playback by one second.
+      check(length === frames + (arrangement ? rate : 0), `${name} length ${length}`);
+      const first = origin + (arrangement ? 0 : frames);
+      const live = await recorder.read(first, length);
+      if (arrangement) {
+        await recorder.silence();
+        check(ended === 1, "Arrangement did not finish exactly once");
+      }
+      engine.stop();
+      const attacks = recorder.attacks.filter((frame) => frame >= first && frame < first + length);
+      check(attacks.length === starts.length && starts.every((frame, i) => frame === attacks[i] - first),
+        `${name} missing, duplicate or displaced source`);
+      for (const channel of live) for (let i = 0; i < channel.length; i++) channel[i] /= gain;
+      rows.push({ name, notes: starts.length, frames: length, renderMs, ...compare(live, wav, starts) });
+      return wav;
+    }
+
+    const stems = [];
+    for (const layer of ["drums", "chords", "melody", "bass"]) {
+      const loop = generateLoop({ ...straight.settings, layers: { ...muted, [layer]: true } }, 42023);
+      stems.push(await run(layer, [loop]));
+    }
+    const original = await run("straight", [straight]);
+    // At normal levels the four independently rendered layers must sum to
+    // the complete performance. Allow for four floating-point graph passes.
+    for (const [c, samples] of original.entries()) {
+      for (let i = 0; i < samples.length; i++) {
+        const sum = stems.reduce((value, stem) => value + stem[c][i], 0);
+        check(Math.abs(samples[i] - sum) < 0.000002, "Layer balance changed");
+      }
+    }
+    await run("swing + unisons", [swing]);
+    await run("triplet", [triplet]);
+    await run("165 to 83", [straight, slow], true);
+    const dense = fixture("straight", 180, 2);
+    dense.drums = Array.from({ length: 10 }, (_, i) => ({ ...dense.drums[0], id: String(i), velocity: 1 }));
+    await run("peak protection", [dense]);
+    check(rows.at(-1).peak > 0.88 && rows.at(-1).peak < 0.90, "Unexpected mix ceiling");
+
+    const cancelled = engine.play(straight);
+    engine.stop();
+    check(!await cancelled, "Stopped request started playback");
+    let previewCompleted = false;
+    await engine.playLoopOnce(straight, () => { previewCompleted = true; });
+    await sleep(100);
+    await engine.play(straight, muted);
+    await recorder.silence();
+    recorder.reset();
+    await engine.play(straight);
+    const restarted = await recorder.read(recorder.attacks[0], 4800);
+    check(restarted[0].some((value) => Math.abs(value) > 0.01), "Silent restart");
+    engine.setVolume(0);
+    await recorder.silence();
+    for (let i = 0; i < 2; i++) {
+      const repeated = readWav(await exportBytes([straight]));
+      let maxDifference = 0;
+      original.forEach((channel, c) => {
+        check(channel.length === repeated[c].length, "Repeated export length changed");
+        for (let j = 0; j < channel.length; j++) {
+          maxDifference = Math.max(maxDifference, Math.abs(channel[j] - repeated[c][j]));
+        }
+      });
+      rows.push({ name: "zero monitor " + (i + 1), maxDifference });
+      // Floating-point summation order may vary between native graphs.
+      check(maxDifference < 1e-6, `Repeated or muted export changed by ${maxDifference}`);
+    }
+    engine.setVolume(1);
+    await sleep(150);
+    engine.stop();
+    await recorder.silence();
+    check(!previewCompleted, "Interrupted preview completed");
+    await engine.playLoopOnce(straight, () => { previewCompleted = true; });
+    await sleep(250);
+    check(!previewCompleted, "Premature preview completion");
+    while (!previewCompleted) await sleep(20);
+    await recorder.silence();
+    check(requests.size === 20 && [...requests.values()].reduce((a, b) => a + b) === 21, "Unexpected sample request count");
+    const long = Array.from({ length: 12 }, (_, i) => i % 2 ? slow : triplet);
+    const { frames, starts } = expectedTiming(long);
+    const before = performance.now();
+    let updates = 0;
+    const timer = setInterval(() => updates++, 25);
+    const bytes = await exportBytes(long, true);
+    clearInterval(timer);
+    check(updates > 0 && bytes.byteLength === 44 + (frames + rate) * 6, "Long render blocked or lost frames");
+    rows.push({ name: "12 sections", notes: starts.length, frames: frames + rate,
+      renderMs: Math.round(performance.now() - before), updates });
+  } finally {
+    engine.dispose();
+    window.fetch = fetchSample;
+  }
+}

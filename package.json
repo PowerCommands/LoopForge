@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "test": "node --import ./tests/register.mjs --test tests/*.test.ts",
+    "test:audio": "node tests/audio/run.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview"
   },

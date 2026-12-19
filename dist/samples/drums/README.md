@@ -1,4 +1,4 @@
-This directory contains the local drum one-shots used for browser playback.
+This directory contains the local drum one-shots used for browser playback and WAV rendering.
 
 Included files:
 - `kick.wav`

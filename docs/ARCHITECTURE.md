@@ -2,11 +2,11 @@
 
 ## Current implementation
 
-Updated for Phase 01, 19 December 2026, from application baseline `3b7e09e` and governance commit `bebfb9d`. The application version remains `0.1.0`. See the [Phase 01 record](phases/phase-01-musical-foundation.md) for runtime verification and [ADR 0002](decisions/0002-musical-document-and-timing.md) for the musical document decisions.
+Updated for Phase 02, 19 December 2026, from Phase 01 baseline `b8b1d6e`. The application version remains `0.1.0`. See the [Phase 02 record](phases/phase-02-playback-and-export.md) for runtime verification, [ADR 0002](decisions/0002-musical-document-and-timing.md) for the musical document and [ADR 0003](decisions/0003-shared-audio-rendering.md) for the shared sampler.
 
 ### Technology stack
 
-LoopForge is a client-side React application. Vite builds static assets for a browser using Web Audio through Tone.js. Musical generation and editing run in the browser, as do MIDI and WAV export and persistence. The repository has no application backend, database server or required AI service.
+LoopForge is a client-side React application. Vite builds static assets for a browser using native Web Audio. Musical generation and editing run in the browser, as do MIDI and WAV export and persistence. The repository has no application backend, database server or required AI service.
 
 | Component | Declared range / configuration | Locked version |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ LoopForge is a client-side React application. Vite builds static assets for a br
 | TypeScript | `^5.7.2`, strict mode, ES2020 target | 5.9.3 |
 | Vite | `^5.4.11` | 5.4.21 |
 | Vite React plugin | `^4.3.4` | 4.7.0 |
-| Tone.js | `^15.1.22` | 15.1.22 |
+| Tone.js (still locked, unused by the Phase 02 renderer) | `^15.1.22` | 15.1.22 |
 | Tonal | `^6.4.2` | 6.4.3 |
 | `@tonejs/midi` | `^2.0.28` | 2.0.28 |
 | Tailwind CSS | `^3.4.17` | 3.4.17 |
@@ -32,8 +32,8 @@ See [package.json](../package.json), [package-lock.json](../package-lock.json), 
 | [components/](../src/components/) | Studio shell, sidebars, piano roll, loop summary, arrangement panel, library, lyrics, settings, help and reusable UI controls. |
 | [music/](../src/music/) | Musical document types and validation, deterministic generation, rhythmic sequences, editor projection, performance events, musical history, arrangement and library handling. |
 | [lib/generation/](../src/lib/generation/) | Drum generation. |
-| [playback/](../src/playback/) and [lib/audio/](../src/lib/audio/) | Transport scheduling and live instrument samplers. |
-| [midi/](../src/midi/) and [audio/](../src/audio/) | MIDI serialization and offline WAV rendering. |
+| [playback/](../src/playback/) | Live audio sessions, lookahead and monitoring. |
+| [midi/](../src/midi/) and [audio/](../src/audio/) | MIDI serialization, the shared audio timeline, sample loading, voice scheduling and WAV rendering. |
 | [lib/appStorage.ts](../src/lib/appStorage.ts), [lib/dropboxSync.ts](../src/lib/dropboxSync.ts) | Browser storage, backups and optional Dropbox integration. |
 
 Source conventions include functional React components, hooks, typed domain interfaces and module-level functions, relative imports, and TypeScript strict checking. The studio, library, lyrics, settings and help views are selected in `App.tsx`. Present state is handled with React hooks and browser storage.
@@ -77,9 +77,19 @@ Generation / validated saved documents
 
 [loopHistory.ts](../src/music/loopHistory.ts) tracks current, saved, undo and redo snapshots of immutable musical documents. Explicit generation, tempo changes, and edits/rerolls are undoable. Opening a saved loop restores its musical settings. Generation settings apply to the next full generation; the Current tempo control changes the existing loop, and audible toggles change monitoring only. Saved loops retain their full performed content. Editing context identifiers keep history associated with the correct arrangement entry even when two entries contain the same underlying idea. History is session-local.
 
+### Shared audio rendering
+
+[performance.ts](../src/music/performance.ts) projects individual performed pitches, onsets, durations and velocities. [render.ts](../src/audio/render.ts) converts their absolute beat positions and ends through the section tempo map to the nearest 48 kHz frame. Positive gates get at least one frame. This applies groove once and handles legacy sustains across tempo changes. The resulting audio plan exists for a render or playback session only.
+
+[samples.ts](../src/audio/samples.ts) caches pending and completed local sample loads by URL. An offline decoder allows preload before the first user gesture. Failed loads can be retried independently. A session requires only the samples for its positive-velocity events. The nearest of 17 piano samples from A1 to A5 plays at the equal-tempered semitone ratio for each performed pitch. Kick, snare and hi-hat use the same pitch mapping as MIDI and their own one-shots.
+
+Both audio contexts use the same graph. Each attack gets a dedicated buffer source and velocity envelope, so repeated pitches can overlap independently. Release starts at the performed note end and tapers exponentially then linearly to zero over one second for piano or 0.2 seconds for drums. Sample exhaustion can end a voice earlier. The shared mix applies gain 0.3 and a soft ceiling that stays linear through 0.8 and approaches 0.89 full scale. No per-file normalization changes relative levels.
+
 ### Playback
 
-[performance.ts](../src/music/performance.ts) projects the actual performed pitches, onset, duration and velocity for output adapters. [transport.ts](../src/playback/transport.ts) schedules fractional progression times directly on Tone.Transport and provides exact gates in seconds at the event tempo. The transport applies no additional swing. The same canonical events drive repeating Studio playback, one-shot loop previews and arrangements. Arrangement scheduling uses cumulative musical beats and tempo changes at section boundaries. Monitoring mute filters the live event projection without modifying the document. [sampleRack.ts](../src/lib/audio/sampleRack.ts) caches decoded local piano and drum samples; each playback run owns its sampler and output nodes so stopping or restarting with different audible layers cuts previously scheduled notes. Audio initialization failures are surfaced in Studio. Missing stored monitoring volume defaults to 0.3; explicit zero mutes the output.
+[transport.ts](../src/playback/transport.ts) starts one real-time Web Audio session after a user gesture and sample preparation. An audio-clock marker queues the next loop a second early or advances a four-second scheduling window for one-shot previews and arrangements. The final marker completes the UI after the last release or nominal endpoint, whichever is later. Stop invalidates pending requests and fades a running session over 5 ms before disconnecting its voices. Unmount closes the context.
+
+Studio audible-layer changes restart the current loop with a filtered projection. One-shot previews and arrangements use their complete snapshots. A separate listening gain follows the shared mix. Stored zero remains silent, missing volume defaults to 0.3 and full volume matches the exported signal before device processing.
 
 ### MIDI export
 
@@ -87,7 +97,9 @@ Generation / validated saved documents
 
 ### WAV export
 
-[exportWav.ts](../src/audio/exportWav.ts) renders offline with `Tone.Offline`, schedules the same pitched events in seconds using each loop's tempo and encodes a 16-bit PCM RIFF/WAV download. Export gain is independent of monitoring volume (fixed 0.3 in Phase 01). The current rack uses triangle chord, sine melody and square bass synths, with polyphonic voices for overlapping edited notes. Drums are still absent from WAV export. Arrangement loops render separately and concatenate, with a 0.35-second tail after the last segment; single-loop exports also have the tail. Sound parity, drums, exact-length WAV modes and gain management remain Phase 02 work.
+[exportWav.ts](../src/audio/exportWav.ts) renders all stored layers through the same rack in a dedicated `OfflineAudioContext`. A single loop exports exactly the nearest whole-frame period. Earlier-cycle voices that extend into the exported pass are scheduled as pre-roll and only the final cycle is copied out. A complete arrangement uses one continuous graph, with no cuts between sections, and ends after both the nominal duration and all releases.
+
+The encoder writes little-endian interleaved stereo 24-bit PCM at 48 kHz. Scheduling and encoding yield in batches and native rendering runs asynchronously. Studio and Library share export progress, failure reporting and a single active WAV operation. The entire offline float buffer and encoded file need browser memory. Standard RIFF lengths are checked before allocation.
 
 ### Arrangements and library
 
@@ -116,7 +128,7 @@ The cloud integration is optional. Its authorization requires network access, a 
 
 - [README](../README.md#run-the-app) documents the Node version, `npm ci`, `npm run dev`, and `npm run build` (`tsc -b && vite build`). `npm run preview` is also available for previewing a production build. Development should stay on localhost.
 - [Dockerfile](../Dockerfile) builds with `node:22.24.0-alpine`, then serves `dist/` statically from `nginx:1.30.9-alpine3.24-slim`. The runtime applies targeted Alpine upgrades for BusyBox packages and zlib. Node/npm remain in the builder. [nginx.conf](../nginx.conf) listens on port 80, supports document fallback to `index.html` and uses immutable caching for `/assets/`.
-- Repository history includes tracked generated `dist/` assets and TypeScript build metadata. Use source and lockfiles to establish current behavior, and produce a fresh verified build for evaluation during implementation phases. Phase 01 produces a fresh local production build for evaluation. Deployment configuration is retained.
+- Repository history includes tracked generated `dist/` assets and TypeScript build metadata. Use source and lockfiles to establish current behavior, and produce a fresh verified build for evaluation during implementation phases. Deployment configuration is retained.
 - [README](../README.md#publish-docker-container-with-dockube) documents publication from the remote repository through Dockube following verification and deployment approval. The [Nginx security review](../NGINX_SECURITY_UPDATE.md) provides the current archived release review and deployment/rollback procedures, superseding the earlier runtime guidance in [NODE_SECURITY_UPDATE.md](../NODE_SECURITY_UPDATE.md). The reviews contain dated verification evidence, runtime findings and outstanding development-dependency findings. The live production state was not established by those reviews or Phase 00.
 - [LICENSE](../LICENSE) contains GNU GPL version 3. Sample provenance is documented in the [piano](../public/samples/piano/README.md) and [drum](../public/samples/drums/README.md) READMEs. The piano README identifies the Salamander set hosted by Tone.js, and the drum README describes repository-generated one-shots. Verify asset-specific licensing and attribution before adding or redistributing material.
 
@@ -125,11 +137,11 @@ The cloud integration is optional. Its authorization requires network access, a 
 | Finding | Impact and relevant phase |
 | --- | --- |
 | Legacy musical loss | Older documents may already have flattened dynamics, changed roots, or out-of-bound events. Migration preserves stored evidence; missing original performance cannot be recovered. |
-| Live playback and WAV differences | Existing sampler release/tails and offline synths differ, WAV omits drums and adds a tail. Shared live and offline rack, exact-length rendering and gain management belong to Phase 02. |
+| Audio boundaries and resources | A loop file matches steady repetition. Live playback starts without previous tails. One-shots have finite length and extreme pitches need substantial transposition. Browser memory, audio scheduling under heavy load and output-device processing can affect results. |
 | Output format limits | MIDI has finite timing and velocity resolution. Overlapping identical pitches have distinct voice tracks, with channel sharing when necessary for General MIDI drums or when spare channels are exhausted. The canonical document retains original event precision. |
 | Musical development | Existing progression templates remain triad-based. Dedicated voice leading, real instrumental interaction, persistent motifs and song development remain Phases 03, 05–07. |
 | Creative workflow | Undo/redo history is session-local. Persistent candidate browsing, comparison, locks and advanced variations remain Phase 04. |
-| Verification | `npm test` uses the supported Node built-in test runner with a small local module-resolution hook. Numerical tests and browser checks complement future human listening and creative evaluation. |
+| Verification | `npm test` uses the supported Node built-in test runner with a small local module-resolution hook. `npm run test:audio` compares a real-time Chrome AudioWorklet capture against decoded WAV output. Human listening and DAW evaluation remain essential. |
 
 ## Approved architectural direction
 
@@ -160,6 +172,6 @@ Canonical musical events
 
 ## Planned improvements and experimental possibilities
 
-Phase 01 establishes the musical representation and integrity foundation. Phase 02 will align live and offline playback and export. Later phases will evaluate modern Tonal capabilities, non-destructive variation, groove intelligence, motif and song-sketch development, and musical input/interoperability. The specific data schema, timing resolution, migration mechanism and instrument implementation are open technical decisions for their authorized phases. See the [roadmap](ROADMAP.md).
+Phase 01 established the musical document and Phase 02 aligned playback and audio export. Later phases will evaluate modern Tonal capabilities, non-destructive variation, groove intelligence, motif and song-sketch development, and musical input and interoperability. See the [roadmap](ROADMAP.md).
 
 Experimental composition possibilities include constrained Markov processes, candidate ranking, local machine-learning inference and preference-based generation. These are research candidates whose adoption depends on demonstrated creative benefits. The application currently generates music using rule-based and probabilistic code. AI integrations remain optional.

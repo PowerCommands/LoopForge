@@ -37,7 +37,8 @@ npm run build
 ```
 
 Preview the verified static build locally with `npm run preview`.
-Loop Forge is a small React + TypeScript + Vite app that generates one short loop at a time, plays it with Tone.js, and exports the result as a MIDI file for use in a DAW.
+
+Run `npm run test:audio` separately with Chrome installed. Set `CHROME_BIN` to the browser executable if needed. The test starts an isolated headless browser on localhost, captures live playback inside Web Audio and compares it with decoded WAV files. Allow about two minutes. See the [Phase 02 verification report](docs/phases/phase-02-playback-and-export.md) for measurements and tolerances.
 
 ## Docker
 
@@ -101,6 +102,12 @@ The Arrangement panel on the right is where you collect loops into a draft song 
 ### Library
 
 Library shows saved arrangements. From there you can reopen an arrangement in Studio, preview its loops, export it, or remove it from local storage.
+
+### Playback and export
+
+Studio exports the current loop. Library exports a whole saved arrangement. Both MIDI and WAV include every stored layer. Muting a layer only changes Studio playback. Listening volume affects all previews and leaves downloads unchanged, even at zero. At 100% the app sends the WAV mix level to the audio device.
+
+WAV uses the same local piano and drum samples as playback, in 48 kHz stereo with 24-bit PCM. The loop file fits the bars exactly and includes any release still ringing from the preceding pass. Arrangements play continuously across tempo changes and keep the final release. Choose MIDI for editable notes, dynamics and tempo changes using your own sounds.
 
 ### Lyrics
 

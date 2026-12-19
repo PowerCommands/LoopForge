@@ -1,0 +1,16 @@
+<!doctype html>
+<title>LoopForge browser audio verification</title>
+<pre>Checking playback and WAV…</pre>
+<script type="module">
+  const rows = [];
+  let error;
+  try {
+    const { verify } = await import("./verify.js");
+    await verify(rows);
+  } catch (cause) {
+    error = String(cause) + "\n" + cause.stack;
+  }
+  const body = JSON.stringify({ rows, error });
+  document.querySelector("pre").textContent = body;
+  await fetch("/audio-result", { method: "POST", body });
+</script>

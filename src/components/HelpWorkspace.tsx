@@ -27,6 +27,11 @@ const HELP_SECTIONS = [
       "Library shows saved arrangements. From there you can reopen an arrangement in Studio, preview its loops, export it, or remove it from local storage.",
   },
   {
+    title: "Playback and Export",
+    body:
+      "Use Space to play or stop the Studio loop. Mute layers to focus on one part. Saved previews, arrangement playback and exports include every layer. Volume only changes what you hear. At 100% the listening level matches the WAV level. Export a loop from Studio or a saved arrangement from Library. WAV uses the playback samples at 48 kHz in 24-bit stereo. Loop files fit the bars exactly and include the previous pass’s ringing notes. Arrangements let the last notes ring out. MIDI keeps editable notes and tempo changes for your own instruments.",
+  },
+  {
     title: "Lyrics",
     body:
       "Lyrics lets you attach text to saved arrangements. Choose an arrangement, work on the left and right lyric panes, and keep your words connected to the musical structure you already saved.",

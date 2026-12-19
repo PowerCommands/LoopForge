@@ -11,6 +11,7 @@ import { TopBar } from "./components/TopBar";
 import { useTheme } from "./components/ThemeProvider";
 import { TextPromptDialog } from "./components/ui/text-prompt-dialog";
 import {
+  AudioRenderError,
   audioBufferToWavBlob,
   createArrangementWavFilename,
   createLoopWavFilename,
@@ -42,7 +43,7 @@ import { downloadArrangementMidi, exportLoopToMidi } from "./midi/exportMidi";
 import type { GeneratedLoop, LayerName, LayerToggles, LoopSettings, Mood, SavedLoop, ScaleType, Section } from "./music/types";
 import { APP_STORAGE_KEYS, loadStudioDraft, readStoredVolume, saveStudioDraft } from "./lib/appStorage";
 import { audibleLayersForLoop, createLoopHistory, loopHistoryReducer, loopsEqual } from "./music/loopHistory";
-import { getLoopDurationSeconds, playbackEngine } from "./playback/transport";
+import { playbackEngine } from "./playback/transport";
 
 const MOOD_OPTIONS: Mood[] = ["Balanced", "Dark", "Bright", "Sparse", "Intense", "Calm"];
 const SCALE_OPTIONS: ScaleType[] = ["Major", "Minor"];
@@ -55,6 +56,7 @@ const SECTION_LABELS: Record<Section, string> = {
 };
 const AUTOPLAY_STORAGE_KEY = "loop-forge-autoplay";
 const VOLUME_STORAGE_KEY = "loop-forge-volume";
+const SAMPLE_LOAD_ERROR = "Audio samples could not be loaded. Try playback or WAV export again.";
 const SETTINGS_COOKIE_KEYS = {
   key: "loop-forge-key",
   scale: "loop-forge-scale",
@@ -239,17 +241,24 @@ export default function App() {
   const [initialLibrary] = useState(loadLibraryState);
   const [storedArrangements, setStoredArrangements] = useState(initialLibrary.arrangements);
   const [libraryError, setLibraryError] = useState(initialLibrary.error);
-  const [isExportingWav, setIsExportingWav] = useState(false);
-  const [wavExportStatus, setWavExportStatus] = useState<string | null>(null);
-  const [hasWavExportError, setHasWavExportError] = useState(false);
+  const [wavExport, setWavExport] = useState<{
+    stage: "rendering" | "encoding" | "done" | "error";
+    message: string;
+  } | null>(null);
+  const isExportingWav = wavExport?.stage === "rendering" || wavExport?.stage === "encoding";
   const [loopNameDialog, setLoopNameDialog] = useState<LoopNameDialogState>({
     open: false,
     initialValue: "",
     loop: null,
   });
-  const playbackTimeoutRef = useRef<number | null>(null);
   const canGenerate = Object.values(settings.layers).some(Boolean);
   const topBarStatus = `${currentLoop.settings.key} ${currentLoop.settings.scale} · ${currentLoop.settings.tempo} BPM · ${SECTION_LABELS[currentLoop.settings.section]}`;
+
+  useEffect(() => {
+    if (wavExport?.stage !== "done") return;
+    const timer = window.setTimeout(() => setWavExport(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [wavExport]);
 
   useEffect(() => {
     playbackEngine.setVolume(volume);
@@ -263,10 +272,16 @@ export default function App() {
   }, [volume]);
 
   useEffect(() => {
+    const request = playbackRequestRef.current;
     void playbackEngine.preload().catch((cause) => {
+      if (request !== playbackRequestRef.current) return;
       console.error(cause);
-      setPlaybackError("Audio samples could not be loaded. Try playback again.");
+      setPlaybackError(SAMPLE_LOAD_ERROR);
     });
+    return () => {
+      playbackRequestRef.current++;
+      playbackEngine.dispose();
+    };
   }, []);
 
   useEffect(() => {
@@ -333,18 +348,8 @@ export default function App() {
     }
   }, [arrangementName, arrangementUrl, currentLoop, editingArrangementId, editingSavedLoopId, savedCurrentLoop, savedLoops, settings, audibleLayers]);
 
-  const clearPlaybackTimeout = () => {
-    if (typeof window === "undefined" || playbackTimeoutRef.current === null) {
-      return;
-    }
-
-    window.clearTimeout(playbackTimeoutRef.current);
-    playbackTimeoutRef.current = null;
-  };
-
   const stopPlayback = () => {
     playbackRequestRef.current++;
-    clearPlaybackTimeout();
     playbackModeRef.current = null;
     playbackEngine.stop();
     setIsPlaying(false);
@@ -352,29 +357,28 @@ export default function App() {
 
   const startPlayback = async (
     mode: "studio" | "preview" | "arrangement",
-    play: () => Promise<boolean>,
-    durationSeconds?: number,
+    play: (onEnded: () => void) => Promise<boolean>,
   ) => {
     const request = ++playbackRequestRef.current;
-    clearPlaybackTimeout();
     playbackModeRef.current = mode;
     setPlaybackError(null);
-    try {
-      if (!await play() || request !== playbackRequestRef.current) return;
-      setIsPlaying(true);
-      if (durationSeconds !== undefined) {
-        playbackTimeoutRef.current = window.setTimeout(() => {
-          playbackTimeoutRef.current = null;
-          playbackModeRef.current = null;
-          setIsPlaying(false);
-        }, Math.ceil(durationSeconds * 1000) + 120);
-      }
-    } catch (cause) {
-      console.error(cause);
+    const onEnded = () => {
       if (request !== playbackRequestRef.current) return;
       playbackModeRef.current = null;
       setIsPlaying(false);
-      setPlaybackError("Playback could not start. Check your audio device and try again.");
+    };
+    try {
+      const started = await play(onEnded);
+      if (request !== playbackRequestRef.current) return;
+      if (started) setIsPlaying(true);
+      else onEnded();
+    } catch (cause) {
+      if (request !== playbackRequestRef.current) return;
+      console.error(cause);
+      onEnded();
+      setPlaybackError(cause instanceof AudioRenderError
+        ? cause.message
+        : "Playback could not start. Check your audio device and try again.");
     }
   };
 
@@ -382,14 +386,7 @@ export default function App() {
     startPlayback("studio", () => playbackEngine.play(loop, layers));
 
   const startOneShotPlayback = (loop: GeneratedLoop) =>
-    startPlayback("preview", () => playbackEngine.playLoopOnce(loop), getLoopDurationSeconds(loop));
-
-  useEffect(() => {
-    return () => {
-      clearPlaybackTimeout();
-      playbackEngine.stop();
-    };
-  }, []);
+    startPlayback("preview", (onEnded) => playbackEngine.playLoopOnce(loop, onEnded));
 
   useEffect(() => {
     const handleKeyDown = async (event: KeyboardEvent) => {
@@ -410,7 +407,8 @@ export default function App() {
 
       event.preventDefault();
 
-      if (isPlaying) {
+      if (event.repeat) return;
+      if (playbackModeRef.current) {
         stopPlayback();
         return;
       }
@@ -424,7 +422,7 @@ export default function App() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeView, currentLoop, isPlaying, audibleLayers]);
+  }, [activeView, currentLoop, audibleLayers]);
 
   const updateSettings = <K extends keyof LoopSettings>(key: K, value: LoopSettings[K]) => {
     setSettings((current) => ({
@@ -464,8 +462,7 @@ export default function App() {
 
   const handlePlayArrangement = async () => {
     if (savedLoops.length === 0) return;
-    await startPlayback("arrangement", () => playbackEngine.playArrangement(savedLoops),
-      savedLoops.reduce((sum, item) => sum + getLoopDurationSeconds(item.loop), 0));
+    await startPlayback("arrangement", (onEnded) => playbackEngine.playArrangement(savedLoops, onEnded));
   };
 
   const handlePreviewSavedLoop = async (savedLoop: SavedLoop) => {
@@ -484,29 +481,24 @@ export default function App() {
     exportLoopToMidi(currentLoop);
   };
 
-  const handleExportWav = async () => {
-    if (!currentLoop || isExportingWav) {
-      return;
-    }
-
-    setIsExportingWav(true);
-    setHasWavExportError(false);
-    setWavExportStatus("Exporting WAV...");
-
+  const exportWav = async (filename: string, render: () => Promise<AudioBuffer>) => {
+    if (isExportingWav) return;
+    setWavExport({ stage: "rendering", message: `Rendering ${filename}…` });
     try {
-      const renderedBuffer = await renderCurrentLoopToAudioBuffer(currentLoop);
-      const wavBlob = audioBufferToWavBlob(renderedBuffer);
-
-      downloadBlob(wavBlob, createLoopWavFilename(currentLoop));
-      setWavExportStatus("WAV exported successfully.");
+      const buffer = await render();
+      setPlaybackError((error) => error === SAMPLE_LOAD_ERROR ? null : error);
+      setWavExport({ stage: "encoding", message: `Encoding ${filename}…` });
+      downloadBlob(await audioBufferToWavBlob(buffer), filename);
+      setWavExport({ stage: "done", message: `Download started for ${filename}.` });
     } catch (error) {
       console.error(error);
-      setHasWavExportError(true);
-      setWavExportStatus("WAV export failed. Please try again.");
-    } finally {
-      setIsExportingWav(false);
+      const reason = error instanceof AudioRenderError ? error.message : "Please try again.";
+      setWavExport({ stage: "error", message: `WAV export failed. ${reason}` });
     }
   };
+
+  const handleExportWav = () =>
+    exportWav(createLoopWavFilename(currentLoop), () => renderCurrentLoopToAudioBuffer(currentLoop));
 
   const closeLoopNameDialog = () => {
     setLoopNameDialog({
@@ -651,23 +643,13 @@ export default function App() {
     setTheme(storedTheme === "light" || storedTheme === "dark" || storedTheme === "system" ? storedTheme : "dark");
   };
 
-  const handleExportArrangement = async (arrangement: StoredArrangement, format: ExportFormat) => {
-    const loops: SavedLoop[] = arrangement.loops.map((loop) => ({
-      id: loop.id,
-      name: loop.name,
-      seconds: loop.seconds,
-      loop: loop.loop,
-    }));
-
+  const handleExportArrangement = ({ loops, name }: StoredArrangement, format: ExportFormat) => {
     if (format === "midi") {
-      downloadArrangementMidi(loops, arrangement.name);
+      downloadArrangementMidi(loops, name);
       return;
     }
 
-    const renderedBuffer = await renderArrangementToAudioBuffer(loops);
-    const wavBlob = audioBufferToWavBlob(renderedBuffer);
-
-    downloadBlob(wavBlob, createArrangementWavFilename(arrangement.name, loops));
+    void exportWav(createArrangementWavFilename(name, loops), () => renderArrangementToAudioBuffer(loops));
   };
 
   const handleEditArrangement = (arrangement: StoredArrangement) => {
@@ -771,6 +753,7 @@ export default function App() {
           activeView === "library" ? (
             <ArrangementLibraryView
               arrangements={storedArrangements}
+              isExportingWav={isExportingWav}
               onExportArrangement={handleExportArrangement}
               onPlayLoop={handlePreviewLibraryLoop}
               onEdit={handleEditArrangement}
@@ -810,8 +793,6 @@ export default function App() {
               onAddLoop={handleAddLoop}
               onExportWav={handleExportWav}
               isExportingWav={isExportingWav}
-              wavExportStatus={wavExportStatus}
-              wavExportError={hasWavExportError}
             />
           ) : null
         }
@@ -855,6 +836,21 @@ export default function App() {
           ) : null
         }
       />
+      {wavExport && (
+        <div className="pointer-events-none fixed bottom-5 right-5 z-50 flex max-w-md items-center gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm shadow-panel">
+          <p
+            role={wavExport.stage === "error" ? "alert" : "status"}
+            className={`min-w-0 line-clamp-3 break-words ${wavExport.stage === "error" ? "text-[hsl(var(--destructive))]" : "text-foreground"}`}
+          >
+            {wavExport.message}
+          </p>
+          {!isExportingWav && (
+            <button type="button" aria-label="Dismiss export status" className="pointer-events-auto p-1 text-lg" onClick={() => setWavExport(null)}>
+              ×
+            </button>
+          )}
+        </div>
+      )}
       <TextPromptDialog
         open={loopNameDialog.open}
         title="Name This Loop"

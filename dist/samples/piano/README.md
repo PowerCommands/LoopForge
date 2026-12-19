@@ -1,4 +1,4 @@
-This directory contains the browser piano samples used by the shared Tone.Sampler playback engine.
+This directory contains the local piano samples for browser playback and WAV rendering.
 
 Included sample notes:
 - `A1.mp3`

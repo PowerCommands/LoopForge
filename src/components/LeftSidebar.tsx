@@ -45,8 +45,6 @@ interface LeftSidebarProps {
   onAddLoop: () => void;
   onExportWav: () => void;
   isExportingWav: boolean;
-  wavExportStatus: string | null;
-  wavExportError: boolean;
 }
 
 export function LeftSidebar({
@@ -73,8 +71,6 @@ export function LeftSidebar({
   onAddLoop,
   onExportWav,
   isExportingWav,
-  wavExportStatus,
-  wavExportError,
 }: LeftSidebarProps) {
   const iconClassName = "h-4 w-4";
 
@@ -311,7 +307,7 @@ export function LeftSidebar({
             <CardTitle>Layers</CardTitle>
           </CardHeader>
           <CardContent>
-            <ControlField label="Audible layers">
+            <ControlField label="Audible layers" hint="Muting affects Studio loop playback only.">
               <LayerToggleGroup
                 value={audibleLayers}
                 onChange={onUpdateLayers}
@@ -434,11 +430,9 @@ export function LeftSidebar({
               <span>{isExportingWav ? "Exporting WAV..." : "Export WAV"}</span>
             </Button>
           </div>
-          {wavExportStatus ? (
-            <p className={`m-0 mt-3 text-sm ${wavExportError ? "text-[hsl(var(--destructive))]" : "text-muted-foreground"}`}>
-              {wavExportStatus}
-            </p>
-          ) : null}
+          <p className="mt-3 text-xs text-muted-foreground">
+            MIDI and WAV include all layers, even muted ones. WAV keeps the exact loop length and ignores listening volume.
+          </p>
         </CardContent>
       </Card>
     </div>

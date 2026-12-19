@@ -8,7 +8,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/
 
 interface ArrangementLibraryViewProps {
   arrangements: StoredArrangement[];
-  onExportArrangement: (arrangement: StoredArrangement, format: ExportFormat) => Promise<void> | void;
+  isExportingWav: boolean;
+  onExportArrangement: (arrangement: StoredArrangement, format: ExportFormat) => void;
   onPlayLoop: (loop: StoredArrangement["loops"][number]) => void;
   onEdit: (arrangement: StoredArrangement) => void;
   onDelete: (arrangement: StoredArrangement) => void;
@@ -37,10 +38,16 @@ function normalizeUrl(value: string): string {
   return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
 }
 
-export function ArrangementLibraryView({ arrangements, onExportArrangement, onPlayLoop, onEdit, onDelete }: ArrangementLibraryViewProps) {
+export function ArrangementLibraryView({
+  arrangements,
+  isExportingWav,
+  onExportArrangement,
+  onPlayLoop,
+  onEdit,
+  onDelete,
+}: ArrangementLibraryViewProps) {
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
   const [exportArrangement, setExportArrangement] = useState<StoredArrangement | null>(null);
-  const [isExporting, setIsExporting] = useState(false);
   const confirm = useConfirmDialog();
 
   const sortedArrangements = useMemo(
@@ -87,19 +94,10 @@ export function ArrangementLibraryView({ arrangements, onExportArrangement, onPl
     onDelete(arrangement);
   };
 
-  const handleDownload = async (format: ExportFormat) => {
-    if (!exportArrangement) {
-      return;
-    }
-
-    setIsExporting(true);
-
-    try {
-      await onExportArrangement(exportArrangement, format);
-      setExportArrangement(null);
-    } finally {
-      setIsExporting(false);
-    }
+  const handleDownload = (format: ExportFormat) => {
+    if (!exportArrangement) return;
+    onExportArrangement(exportArrangement, format);
+    setExportArrangement(null);
   };
 
   return (
@@ -191,6 +189,7 @@ export function ArrangementLibraryView({ arrangements, onExportArrangement, onPl
                                 size="sm"
                                 variant="secondary"
                                 onClick={() => setExportArrangement(arrangement)}
+                                disabled={arrangement.loops.length === 0}
                                 title="Export output"
                                 aria-label="Export output"
                               >
@@ -273,13 +272,9 @@ export function ArrangementLibraryView({ arrangements, onExportArrangement, onPl
       <ExportDialog
         open={exportArrangement !== null}
         title={exportArrangement ? `Export ${exportArrangement.name}` : "Export arrangement"}
-        description="Choose the output format for this saved arrangement."
-        isSubmitting={isExporting}
-        onClose={() => {
-          if (!isExporting) {
-            setExportArrangement(null);
-          }
-        }}
+        description="Both formats include all saved layers and tempo changes. WAV lets the final notes ring out and ignores listening volume."
+        isExportingWav={isExportingWav}
+        onClose={() => setExportArrangement(null)}
         onDownload={handleDownload}
       />
     </>

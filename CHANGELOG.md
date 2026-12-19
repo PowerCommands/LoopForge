@@ -4,6 +4,15 @@ Development changes and their relevant verification are recorded here. See [proj
 
 ## Unreleased – LoopForge 2.0 development cycle
 
+### 2026-12-19 – Phase 02
+
+- Unified playback and WAV around one Web Audio sampler, including drums, expressive timing, overlapping notes and arrangement tempo changes.
+- Added exact-period loop WAVs with wrapped releases and continuous arrangement WAVs with natural endings. Both are stereo 48 kHz 24-bit PCM.
+- Separated listening volume from the protected mix. Studio mute and listening volume leave exports intact. Added shared progress, failure feedback, retryable sample loads and audio-clock completion.
+- Passed 37 Node tests, the production build and live browser comparisons against decoded WAV samples. Docker daemon access and subjective listening remained unavailable.
+
+See the [Phase 02 report](docs/phases/phase-02-playback-and-export.md) for verification and remaining evaluation.
+
 ### 2026-12-19 – Phase 01
 
 - Made the versioned musical document authoritative, with stable events, independent velocities and gates, precise beat positions and preserved harmonic intent.

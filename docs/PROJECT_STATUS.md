@@ -1,38 +1,35 @@
 # LoopForge project status
 
-**Last updated:** 2026-12-19
+**Last updated** 2026-12-19
 
 | Item | Status |
 | --- | --- |
-| Application version | `0.1.0` (`package.json`). LoopForge 2.0 is the strategic direction. |
-| Current development phase | Phase 01 - Musical Foundation, implemented and technically verified. |
-| Most recently completed implementation | [Phase 01](phases/phase-01-musical-foundation.md). |
-| Application baseline | `3b7e09e` (Security updates), with governance commit `bebfb9d`, plus Phase 01 changes in this working tree. |
-| Recommended next phase | Phase 02 - Playback & Export after user evaluation and separate authorization. |
+| Application | `0.1.0` in package.json. LoopForge 2.0 is the strategic direction. |
+| Current phase | [Phase 02 – Playback & Export](phases/phase-02-playback-and-export.md) implemented and technically verified in the working tree. |
+| Baseline | `b8b1d6e`, [Phase 01](phases/phase-01-musical-foundation.md), evaluated by the user. |
+| Ready for evaluation | Local production build in `dist/`. Use `npm run preview`. |
+| Recommended next phase | Phase 03 – Modern Tonal Integration after listening and DAW evaluation and separate authorization. |
 
-## Implementation state
+## Current implementation
 
-LoopForge now uses `GeneratedLoop` schema 2 as its canonical musical document for the editor, playback, persistence and export. Stable MIDI note and drum identities, individual velocities, precise beat positions, duration and expressive metadata survive editing and saving. Harmony spans distinguish root, quality, intended bass and voicing. Melody/bass generation follows actual phrase boundaries; shared groove timing supports straight, swing and triplet rhythms. The app supports non-destructive audible-layer changes, deterministic layer rerolls, undo/redo across creative operations, an explicit current tempo control and separate generator settings. Versioned storage validates and migrates legacy documents, protects malformed stored data and rolls back failed backup restoration.
+`GeneratedLoop` schema 2 remains the authoritative musical document. Generation, expressive timing, non-destructive editing, layer rerolls, undo/redo, persistence, legacy migration and backup restoration retain their Phase 01 contracts.
 
-Core workflows for two-/four-bar loops, piano roll, playback, MIDI/WAV exports, manual arrangements, library, lyrics, JSON backups and optional Dropbox backup exchange remain available. No dependencies were added or upgraded. See [Architecture](ARCHITECTURE.md) and [ADR 0002](decisions/0002-musical-document-and-timing.md).
+Live playback and WAV now use the same local piano and drum samples, tempo map, independent voices, envelopes and protected mix. The listening slider attenuates the mix. Full listening volume matches WAV level before device processing. Studio mute affects repeating playback only. MIDI and WAV keep every stored layer. Loop WAVs are exact-length repeating cycles and arrangement WAVs retain natural releases. Both use stereo 48 kHz 24-bit PCM. The application remains browser-local, with unchanged dependencies and optional Dropbox exchange.
 
-## Verification status
+See [Architecture](ARCHITECTURE.md), [ADR 0002](decisions/0002-musical-document-and-timing.md) and [ADR 0003](decisions/0003-shared-audio-rendering.md).
 
-- 30 maintained regression tests passed on Node 22.24.0, with 210 representative seeded settings combinations and a separate 10,000-configuration generation diagnostic.
-- TypeScript compilation and production Vite build passed on Node 22.24.0. `dist/` contains the verified local static application. Existing build-size and Browserslist warnings remain.
-- Isolated Chrome testing confirmed the creative workflows, legacy data migration and protection, nonzero live sampler signal, accurate fractional scheduling and arrangement tempo changes, silence after mute/stop, and valid MIDI/WAV downloads. Subjective listening could not be completed because the assistant audio-input capability is unavailable. Human musical evaluation is pending.
-- Docker daemon access was unavailable for an additional image rehearsal. No deployment was performed. See the [Phase 01 report](phases/phase-01-musical-foundation.md) for baseline results and full verification evidence.
+## Verification
 
-## Known limitations and open questions
+- All 37 Node tests passed on Node 22.24.0, including the 30 existing Phase 01 regressions. TypeScript and the production Vite build passed. Existing Browserslist data warning remains.
+- `npm run test:audio` passed in isolated Chrome. Nine stereo comparisons covered 449 attacks with zero measured transient lag, correlation above 0.999 and no clipping or unexpected gaps. Repeated export at zero listening volume, load failure and retry, cancellation, restarts, mute, completion and a 12-section render passed.
+- A separate Chrome production preview confirmed Studio and Library export, tempo changes, progress, failure feedback and recovery. See the [Phase 02 report](phases/phase-02-playback-and-export.md) for measurements and test boundaries.
+- Docker daemon permission denied on the Windows engine pipe prevented image verification. No deployment took place.
 
-- Prior discarded velocities, timings and incorrect harmonic roots cannot be reconstructed. Legacy stored notes and overflow are retained; new generation respects section boundaries.
-- WAV still uses separate synths, omits drums and adds a fixed tail. Phase 02 will address renderer parity, exact lengths, sample palette and export/gain management. MIDI retains inherent format precision and channel limits.
-- Undo/redo is session-local. Persistent candidate browsing, locks and advanced variations remain Phase 04 work. Composition remains triad/template-based, with future harmonic, rhythmic and song-development improvements in the roadmap.
-- The original [evolution assessment](assessments/evolution-assessment-2026-12-19.md) remains unavailable. Phase 01 reproduced the concrete defects described in its brief from the application baseline.
-- Existing Vite and Dropbox maintenance concerns and the historical [Nginx security review](../NGINX_SECURITY_UPDATE.md) remain separate tasks. Production deployment state is unverified.
+## Limitations and next step
 
-## Handover
+- Subjective listening was unavailable. The user should compare a repeating WAV with the second Studio pass and check an arrangement in a DAW. Other browsers, audio devices and DAW import remain unverified. The same volume slider position now plays more quietly than Phase 01.
+- Sample length, extreme transposition, browser memory and real-time scheduling under heavy load remain practical limits. MIDI retains finite timing, velocity and channel precision.
+- Previously lost legacy musical information cannot be reconstructed. Undo/redo remains session-local. Further composition and variation work belongs to the [roadmap](ROADMAP.md).
+- The original [evolution assessment](assessments/evolution-assessment-2026-12-19.md) remains unavailable. Vite and Dropbox maintenance concerns and the historical [Nginx security review](../NGINX_SECURITY_UPDATE.md) remain separate. Production state is unverified.
 
-Start future tasks with [AGENTS.md](../AGENTS.md). Review the [product vision](PRODUCT_VISION.md), [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md), [decisions](decisions/) and [phase records](phases/). See [CHANGELOG.md](../CHANGELOG.md) for development changes.
-
-Phase 01 awaits the user's practical evaluation of the verified application. Phase 02 - Playback & Export is the recommended next phase and requires separate authorization.
+Start subsequent work with [AGENTS.md](../AGENTS.md). Review the [vision](PRODUCT_VISION.md), [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md), [decisions](decisions/), [phase records](phases/) and [changelog](../CHANGELOG.md). Await separate authorization for further development.

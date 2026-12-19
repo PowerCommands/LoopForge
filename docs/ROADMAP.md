@@ -2,7 +2,7 @@
 
 The roadmap expresses the approved strategic direction for LoopForge's evolution. The [product vision](PRODUCT_VISION.md) defines the intended creative experience. The [project status](PROJECT_STATUS.md) records current progress and verification.
 
-Phase 00 is complete. Phase 01 is implemented and technically verified, with a production build ready for the user's musical evaluation. Phases 02–09 remain planned tasks. Phase 02 requires separate authorization.
+Phases 00 and 01 are complete. Phase 02 is implemented and technically verified, ready for user listening and DAW evaluation. Phases 03–09 remain planned and require separate authorization.
 
 ## Phase 00 – Project Governance & Documentation
 
@@ -12,7 +12,7 @@ Establish permanent project instructions, product vision, architecture, developm
 
 ## Phase 01 – Musical Foundation
 
-**Status:** Implemented and technically verified. See the [phase record](phases/phase-01-musical-foundation.md).
+**Status:** Implemented, technically verified and evaluated by the user. See the [phase record](phases/phase-01-musical-foundation.md).
 
 Establish a reliable and lossless musical foundation.
 
@@ -23,7 +23,7 @@ Establish a reliable and lossless musical foundation.
 
 ## Phase 02 – Playback & Export
 
-**Status:** Planned; recommended following user evaluation of Phase 01 and separate authorization.
+**Status:** Implemented and technically verified. See the [phase record](phases/phase-02-playback-and-export.md).
 
 Improve audio playback and interoperability.
 

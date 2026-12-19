@@ -1,27 +1,11 @@
-﻿import * as Tone from "tone";
 import type { GeneratedLoop, SavedLoop } from "../music/types";
-import { getPerformanceEvents } from "../music/performance";
-import {
-  getLoopDurationSeconds,
-  setRackVolume,
-} from "../playback/transport";
+import { createSampleRack, prepareAudio, type AudioPlan } from "./render";
+import { AudioRenderError, SAMPLE_RATE } from "./samples";
 
-const EXPORT_TAIL_SECONDS = 0.35;
-const EXPORT_GAIN = 0.3;
-type RenderedAudioBuffer = {
-  numberOfChannels: number;
-  sampleRate: number;
-  length: number;
-  getChannelData: (channel: number) => Float32Array<ArrayBufferLike>;
-};
+export { AudioRenderError };
 
-interface OfflineExportRack {
-  output: Tone.Volume;
-  chordSynth: Tone.PolySynth;
-  melodySynth: Tone.PolySynth<Tone.Synth>;
-  bassSynth: Tone.PolySynth<Tone.MonoSynth>;
-  dispose: () => void;
-}
+const CHANNELS = 2;
+const BYTES_PER_FRAME = CHANNELS * 3;
 
 function sanitizeFilenamePart(value: string): string {
   return value
@@ -54,169 +38,104 @@ export function createArrangementWavFilename(name: string, savedLoops: SavedLoop
   return `${safeName.length > 0 ? safeName : "loop-forge-arrangement"}_${tempo}_${seconds}sec.wav`;
 }
 
-function beatToSeconds(beats: number, tempo: number): number {
-  return (beats * 60) / tempo;
+function checkLength(frames: number) {
+  if (!Number.isSafeInteger(frames) || frames < 1 || frames * BYTES_PER_FRAME + 36 > 0xffffffff) {
+    throw new AudioRenderError("This music is too long for a standard WAV file. Export a shorter selection.");
+  }
 }
 
-function createOfflineExportRack(): OfflineExportRack {
-  const output = new Tone.Volume(0).toDestination();
-  const chordSynth = new Tone.PolySynth(Tone.Synth, {
-    oscillator: { type: "triangle" },
-    envelope: { attack: 0.02, release: 0.8 },
-  }).connect(output);
-  const melodySynth = new Tone.PolySynth(Tone.Synth, {
-    oscillator: { type: "sine" },
-    envelope: { attack: 0.01, decay: 0.15, sustain: 0.25, release: 0.3 },
-  }).connect(output);
-  const bassSynth = new Tone.PolySynth(Tone.MonoSynth, {
-    oscillator: { type: "square" },
-    filter: { Q: 2, type: "lowpass", rolloff: -24 },
-    envelope: { attack: 0.02, decay: 0.2, sustain: 0.6, release: 0.4 },
-    filterEnvelope: { attack: 0.01, decay: 0.2, sustain: 0.4, release: 0.8, baseFrequency: 120, octaves: 2 },
-  }).connect(output);
-
-  return {
-    output,
-    chordSynth,
-    melodySynth,
-    bassSynth,
-    dispose: () => {
-      chordSynth.dispose();
-      melodySynth.dispose();
-      bassSynth.dispose();
-      output.dispose();
-    },
-  };
+function yieldToBrowser() {
+  return new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
-function scheduleLoopOffline(
-  rack: OfflineExportRack,
-  loop: GeneratedLoop,
-  startSeconds: number,
-): void {
-  const tempo = loop.settings.tempo;
-
-  for (const event of getPerformanceEvents(loop)) {
-    if (event.layer === "drums" || event.velocity <= 0) {
-      continue;
+async function render(plan: AudioPlan, repeat: boolean): Promise<AudioBuffer> {
+  const { voices, frames, endFrame } = plan;
+  // Include only voices still ringing from earlier cycles. Copy the last
+  // cycle after mixing, so even the wrap goes through the same peak protection.
+  const length = repeat ? Math.ceil(endFrame / frames) * frames : endFrame;
+  const skip = repeat ? length - frames : 0;
+  checkLength(length);
+  let context: OfflineAudioContext;
+  try {
+    context = new OfflineAudioContext(CHANNELS, length, SAMPLE_RATE);
+  } catch {
+    throw new AudioRenderError("The browser could not allocate the WAV render. Try a shorter arrangement.");
+  }
+  const rack = createSampleRack(context, context.destination);
+  try {
+    let count = 0;
+    for (let offset = 0; offset <= skip; offset += frames) {
+      for (const voice of voices) {
+        if (offset + voice.end <= skip || offset + voice.start >= length) continue;
+        rack.schedule(voice, offset);
+        if (++count % 256 === 0) await yieldToBrowser();
+      }
     }
 
-    const synth = event.layer === "chords" ? rack.chordSynth
-      : event.layer === "melody" ? rack.melodySynth
-      : rack.bassSynth;
-    synth.triggerAttackRelease(
-      Tone.Frequency(event.pitch, "midi").toFrequency(),
-      beatToSeconds(event.duration, tempo),
-      startSeconds + beatToSeconds(event.time, tempo),
-      event.velocity,
-    );
-  }
-}
+    const audio = await context.startRendering();
+    if (!skip) return audio;
 
-async function renderLoopToAudioBuffer(
-  loop: GeneratedLoop,
-  tailSeconds: number,
-): Promise<RenderedAudioBuffer> {
-  const renderDuration = getLoopDurationSeconds(loop) + tailSeconds;
-  let rack: OfflineExportRack | null = null;
-
-  const buffer = await Tone.Offline(({ transport }) => {
-    rack = createOfflineExportRack();
-    scheduleLoopOffline(rack, loop, 0);
-
-    setRackVolume(rack.output, EXPORT_GAIN);
-    transport.bpm.value = loop.settings.tempo;
-    transport.loop = false;
-    transport.start(0);
-  }, renderDuration);
-
-  (rack as OfflineExportRack | null)?.dispose();
-  return buffer;
-}
-
-export async function renderCurrentLoopToAudioBuffer(loop: GeneratedLoop): Promise<RenderedAudioBuffer> {
-  return renderLoopToAudioBuffer(loop, EXPORT_TAIL_SECONDS);
-}
-
-function concatRenderedAudioBuffers(buffers: RenderedAudioBuffer[]): RenderedAudioBuffer {
-  const sampleRate = buffers[0]?.sampleRate ?? 44100;
-  const numberOfChannels = Math.max(...buffers.map((buffer) => buffer.numberOfChannels));
-  const totalLength = buffers.reduce((sum, buffer) => sum + buffer.length, 0);
-  const channels = Array.from({ length: numberOfChannels }, () => new Float32Array(totalLength));
-  let writeOffset = 0;
-
-  buffers.forEach((buffer) => {
-    for (let channelIndex = 0; channelIndex < numberOfChannels; channelIndex += 1) {
-      const sourceChannel = buffer.getChannelData(Math.min(channelIndex, buffer.numberOfChannels - 1));
-      channels[channelIndex].set(sourceChannel, writeOffset);
+    const loop = context.createBuffer(CHANNELS, frames, SAMPLE_RATE);
+    for (let channel = 0; channel < CHANNELS; channel++) {
+      loop.copyToChannel(audio.getChannelData(channel).subarray(skip), channel);
     }
-
-    writeOffset += buffer.length;
-  });
-
-  return {
-    numberOfChannels,
-    sampleRate,
-    length: totalLength,
-    getChannelData: (channel: number) => channels[channel] ?? channels[0] ?? new Float32Array(0),
-  };
+    return loop;
+  } finally {
+    rack.dispose();
+  }
 }
 
-export async function renderArrangementToAudioBuffer(savedLoops: SavedLoop[]): Promise<RenderedAudioBuffer> {
-  if (savedLoops.length === 0) {
-    throw new Error("No arrangement loops are available for WAV export.");
-  }
-
-  const renderedSegments: RenderedAudioBuffer[] = [];
-
-  for (let index = 0; index < savedLoops.length; index += 1) {
-    const savedLoop = savedLoops[index];
-    const tailSeconds = index === savedLoops.length - 1 ? EXPORT_TAIL_SECONDS : 0;
-    const renderedSegment = await renderLoopToAudioBuffer(savedLoop.loop, tailSeconds);
-
-    renderedSegments.push(renderedSegment);
-  }
-
-  return concatRenderedAudioBuffers(renderedSegments);
+export async function renderCurrentLoopToAudioBuffer(loop: GeneratedLoop): Promise<AudioBuffer> {
+  return render(await prepareAudio([loop]), true);
 }
 
-export function audioBufferToWavBlob(audioBuffer: RenderedAudioBuffer): Blob {
-  const numberOfChannels = audioBuffer.numberOfChannels;
-  const sampleRate = audioBuffer.sampleRate;
-  const bitDepth = 16;
-  const bytesPerSample = bitDepth / 8;
-  const dataLength = audioBuffer.length * numberOfChannels * bytesPerSample;
-  const buffer = new ArrayBuffer(44 + dataLength);
-  const view = new DataView(buffer);
+export async function renderArrangementToAudioBuffer(savedLoops: SavedLoop[]): Promise<AudioBuffer> {
+  return render(await prepareAudio(savedLoops.map(({ loop }) => loop)), false);
+}
 
-  writeString(view, 0, "RIFF");
-  view.setUint32(4, 36 + dataLength, true);
-  writeString(view, 8, "WAVE");
-  writeString(view, 12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, numberOfChannels, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * numberOfChannels * bytesPerSample, true);
-  view.setUint16(32, numberOfChannels * bytesPerSample, true);
-  view.setUint16(34, bitDepth, true);
-  writeString(view, 36, "data");
-  view.setUint32(40, dataLength, true);
+export async function audioBufferToWavBlob(audio: AudioBuffer): Promise<Blob> {
+  checkLength(audio.length);
+  const dataLength = audio.length * BYTES_PER_FRAME;
+  const header = new DataView(new ArrayBuffer(44));
+  writeString(header, 0, "RIFF");
+  header.setUint32(4, 36 + dataLength, true);
+  writeString(header, 8, "WAVE");
+  writeString(header, 12, "fmt ");
+  header.setUint32(16, 16, true);
+  header.setUint16(20, 1, true);
+  header.setUint16(22, CHANNELS, true);
+  header.setUint32(24, audio.sampleRate, true);
+  header.setUint32(28, audio.sampleRate * BYTES_PER_FRAME, true);
+  header.setUint16(32, BYTES_PER_FRAME, true);
+  header.setUint16(34, 24, true);
+  writeString(header, 36, "data");
+  header.setUint32(40, dataLength, true);
 
-  let offset = 44;
-
-  for (let sampleIndex = 0; sampleIndex < audioBuffer.length; sampleIndex += 1) {
-    for (let channelIndex = 0; channelIndex < numberOfChannels; channelIndex += 1) {
-      const channelData = audioBuffer.getChannelData(channelIndex);
-      const clampedSample = Math.max(-1, Math.min(1, channelData[sampleIndex] ?? 0));
-      const pcmSample = clampedSample < 0 ? clampedSample * 0x8000 : clampedSample * 0x7fff;
-
-      view.setInt16(offset, Math.round(pcmSample), true);
-      offset += bytesPerSample;
+  const channels = [audio.getChannelData(0), audio.getChannelData(1)];
+  const parts: BlobPart[] = [header];
+  const blockFrames = 65536;
+  let lastYield = performance.now();
+  for (let start = 0; start < audio.length; start += blockFrames) {
+    const end = Math.min(start + blockFrames, audio.length);
+    const bytes = new Uint8Array((end - start) * BYTES_PER_FRAME);
+    let offset = 0;
+    for (let frame = start; frame < end; frame++) {
+      for (const samples of channels) {
+        const sample = samples[frame];
+        if (!Number.isFinite(sample)) throw new AudioRenderError("The audio contains invalid samples.");
+        const pcm = Math.max(-0x800000, Math.min(0x7fffff, Math.round(sample * 0x800000)));
+        bytes[offset++] = pcm;
+        bytes[offset++] = pcm >> 8;
+        bytes[offset++] = pcm >> 16;
+      }
+    }
+    parts.push(new Blob([bytes]));
+    if (performance.now() - lastYield > 8) {
+      await yieldToBrowser();
+      lastYield = performance.now();
     }
   }
-
-  return new Blob([buffer], { type: "audio/wav" });
+  return new Blob(parts, { type: "audio/wav" });
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {

@@ -3,6 +3,7 @@ import { audioBufferToWavBlob, renderArrangementToAudioBuffer, renderCurrentLoop
 import { getPerformanceEvents } from "../../src/music/performance";
 import { DEFAULT_SETTINGS } from "../../src/music/constants";
 import { generateLoop } from "../../src/music/generator";
+import { varyLoop } from "../../src/music/variation";
 import { rate, check, compare, readWav } from "./measure";
 
 const muted = { chords: false, melody: false, bass: false, drums: false };
@@ -179,6 +180,18 @@ export async function verify(rows) {
     dense.drums = Array.from({ length: 10 }, (_, i) => ({ ...dense.drums[0], id: String(i), velocity: 1 }));
     await run("peak protection", [dense]);
     check(rows.at(-1).peak > 0.88 && rows.at(-1).peak < 0.90, "Unexpected mix ceiling");
+
+    // Variations use the normal playback and export entry points. Keep the
+    // original melody and drums, then exercise a second generation from it.
+    const keep = { chords: false, melody: true, bass: false, drums: true };
+    const subtle = varyLoop(straight, "subtle", keep, 441);
+    const moderate = varyLoop(subtle, "moderate", keep, 442);
+    const strong = varyLoop(triplet, "strong", muted, 443);
+    check(JSON.stringify(moderate.melody) === JSON.stringify(straight.melody), "Keep melody changed");
+    check(JSON.stringify(moderate.drums) === JSON.stringify(straight.drums), "Keep drums changed");
+    await run("subtle keep", [subtle]);
+    await run("moderate keep", [moderate]);
+    await run("strong triplet", [strong]);
 
     const cancelled = engine.play(straight);
     engine.stop();

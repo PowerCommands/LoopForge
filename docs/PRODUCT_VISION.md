@@ -21,6 +21,8 @@ The primary measure of success is **how quickly a musician can discover a musica
 | Develop | Extend motifs, phrases and instrumental relationships into coherent song sections. |
 | Export | Transfer editable MIDI and suitable audio to professional or external creative tools. |
 
+Studio now supports the Keep and Vary stages. Musicians can keep the performed events of any combination of chords, melody, bass and drums, choose a subtle, moderate or strong interpretation of the current idea, and compare interpretations through undo and redo. Promising versions can be added to an arrangement and saved in the Library. The longer-term goal is to carry that recognizable identity into complete song sketches.
+
 ## Representative future experiences
 
 The following are examples of the intended direction. Feature selection and implementation remain subject to the [roadmap](ROADMAP.md) and separate development authorization.

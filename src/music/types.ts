@@ -3,6 +3,7 @@ export type Mood = "Balanced" | "Dark" | "Bright" | "Sparse" | "Intense" | "Calm
 export type LoopLength = 2 | 4;
 export type Section = "intro" | "verse" | "chorus" | "bridge" | "outro";
 export type LayerName = "chords" | "melody" | "bass" | "drums";
+export type VariationStrength = "subtle" | "moderate" | "strong";
 export type NoteLayerName = "chords" | "melody" | "bass";
 export type SequencePatternLength = 8 | 16;
 export type SequenceDensity = "low" | "medium" | "high";
@@ -89,6 +90,18 @@ export interface GenerationMetadata {
   seed: number;
   engineVersion: string;
   layerRevisions: Record<LayerName, number>;
+  variation?: VariationLineage;
+}
+
+/** Provenance of a variation from a specific performed version of its parent. */
+export interface VariationLineage {
+  parentLoopId: string;
+  parentRevisionId: string;
+  seed: number;
+  engineVersion: string;
+  strength: VariationStrength;
+  preservedLayers: LayerToggles;
+  motifId: string;
 }
 
 export interface GeneratedLoop {

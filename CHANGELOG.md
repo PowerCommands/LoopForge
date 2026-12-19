@@ -4,6 +4,15 @@ Development changes and their relevant verification are recorded here. See [proj
 
 ## Unreleased – LoopForge 2.0 development cycle
 
+### 2026-12-19 – Phase 04
+
+- Added Studio Keep selections for all four musical layers, Subtle, Moderate and Strong variations, and immediate undo/redo comparison with existing playback and Library workflows.
+- Derived musical identity from canonical harmonic intent and performed motif, rhythm, register and accent characteristics. Developed responses and accompaniment with shared harmony, bounded rhythmic variation and compatibility checks for kept layers.
+- Added deterministic variation lineage and optional draft preferences without changing musical document schema 2 or introducing dependencies.
+- Passed 51 Node tests, the production build, isolated production-browser workflow checks and 12 live/WAV comparisons (712 matched attacks). Regression diagnostics cover exact locks, musical relationships, repeated variation, lineage, persistence and existing MIDI and audio output.
+
+See the [Phase 04 report](docs/phases/phase-04-keep-and-vary.md) for measurements and practical listening scenarios.
+
 ### 2026-12-19 – Phase 03
 
 - Upgraded Tonal from 6.4.3 to 6.20.0, adopting contextual key and mode harmony, chord construction and whole-phrase voice leading.

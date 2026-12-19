@@ -2,7 +2,7 @@
 
 ## Current implementation
 
-Updated for Phase 03, 19 December 2026, from Phase 02 baseline `266b8f1`. The application version remains `0.1.0`. See the [Phase 03 record](phases/phase-03-modern-tonal-integration.md) and [ADR 0004](decisions/0004-shared-harmony-and-voice-leading.md) for generation, [ADR 0002](decisions/0002-musical-document-and-timing.md) for the musical document and [ADR 0003](decisions/0003-shared-audio-rendering.md) for the shared sampler.
+Updated for Phase 04, 19 December 2026, from Phase 03 baseline `c2f7821`. The application version remains `0.1.0`. See the [Phase 04 record](phases/phase-04-keep-and-vary.md) and [ADR 0005](decisions/0005-musical-identity-and-variation.md) for variation, [ADR 0004](decisions/0004-shared-harmony-and-voice-leading.md) for generation, [ADR 0002](decisions/0002-musical-document-and-timing.md) for the musical document and [ADR 0003](decisions/0003-shared-audio-rendering.md) for the shared sampler.
 
 ### Technology stack
 
@@ -28,7 +28,7 @@ See [package.json](../package.json), [package-lock.json](../package-lock.json), 
 | Module | Responsibility |
 | --- | --- |
 | [main.tsx](../src/main.tsx) | React root, strict mode, theme and confirmation-dialog providers. |
-| [App.tsx](../src/App.tsx) | Owns future generation settings, canonical current and saved loop snapshots, independent audible-layer state, playback controls, arrangement draft, library, export and view selection. A small React reducer manages musical history. |
+| [App.tsx](../src/App.tsx) | Owns future generation settings, canonical current and saved loop snapshots, independent audible-layer state, Keep selections and variation strength, playback controls, arrangement draft, library, export and view selection. A small React reducer manages musical history. |
 | [components/](../src/components/) | Studio shell, sidebars, piano roll, loop summary, arrangement panel, library, lyrics, settings, help and reusable UI controls. |
 | [music/](../src/music/) | Musical document types and validation, deterministic generation, rhythmic sequences, editor projection, performance events, musical history, arrangement and library handling. |
 | [lib/generation/](../src/lib/generation/) | Drum generation. |
@@ -51,6 +51,14 @@ Chord voicing candidates contain the intended pitch classes and use ascending pi
 [sequence.ts](../src/music/sequence.ts) constructs trigger, hold and rest patterns on 8/16-step straight grids or 12/24-step triplet grids. Holds extend the available note gate, and rests stay silent. Later bars vary by evolution and style. [groove.ts](../src/music/groove.ts) defines the common straight, 2:1 eighth-note swing and triplet interpretation used by pitched notes and [drums](../src/lib/generation/drumGenerator.ts). Generator articulation and section offsets are constrained to the actual rhythmic window and section boundaries. Bass generation is monophonic.
 
 [random.ts](../src/music/random.ts) uses a small deterministic integer PRNG with separate layer/revision streams. A new generation gets a fresh seed using browser crypto. Explicit seeds reproduce musical events given the same settings and engine version. Each reroll uses the current composition's harmonic context, stored seed and that layer's next revision. The other layers' events keep their IDs and data. Chord rerolls retain the progression and vary the voicing and dynamics so the remaining parts still fit. Earlier seed/revision records survive a layer's transition to engine 3.0.0. Legacy documents without a seed receive a stable ID-derived seed when rerolled. Saved performed events remain authoritative.
+
+### Keep and Vary
+
+[motif.ts](../src/music/motif.ts) derives a temporary identity description from the accepted document. Ordered phrases describe relative intervals, contour, nominal rhythmic positions, gate lengths, accents and register. Harmony describes relative scale-degree motion, function, bass interval and span timing. Drum attacks describe the rhythmic foundation. A deterministic content fingerprint identifies the actual revision, including manual changes, and a relative motif signature identifies the opening musical material. The description is computed from stored events whenever needed.
+
+[variation.ts](../src/music/variation.ts) develops the current document using the Phase 03 harmonic context and deterministic random streams. Keep applies to complete layer records, including the intended chord spans and individual performed pitches, durations, velocities and timing metadata. Compatibility decisions treat preserved notes as constraints. Variation can retain material where a musical alternative would conflict. Empty layers remain empty. The output is another schema 2 document, with optional variation provenance in `generation`.
+
+Each variation records its parent's loop ID and actual revision fingerprint, the variation seed and engine version, selected strength, kept layers and motif ID. Original generation seed and layer-revision streams continue to support independent rerolls. Parent content and variation input are needed to reproduce an earlier interpretation, since an identifier or seed alone cannot reconstruct manual edits. The complete performed document is always stored. New provenance is optional for older loops and is validated by the existing draft, Library and backup codecs.
 
 ### Musical document and editing
 
@@ -81,7 +89,7 @@ Generation / validated saved documents
 
 [editor.ts](../src/music/editor.ts) projects note events and applies changes by stable identity. Opening the piano roll performs no mutation. A move, resize, insertion or deletion changes only affected notes. Explicit movement adopts the resulting onset and resets timing offset provenance for that event. Chord editing preserves the intended harmonic plan and marks affected spans edited; a moved note joins the target span where applicable. When no span exists, an inserted pitch creates a provisional unknown-quality span. Bass regeneration uses explicit intended root/bass information. Transposition shifts all pitched events and harmonic metadata together within valid MIDI limits. Drums remain part of the canonical document throughout editing.
 
-[loopHistory.ts](../src/music/loopHistory.ts) tracks current, saved, undo and redo snapshots of immutable musical documents. Explicit generation, tempo changes, and edits/rerolls are undoable. Opening a saved loop restores its musical settings. Generation settings apply to the next full generation; the Current tempo control changes the existing loop, and audible toggles change monitoring only. Saved loops retain their full performed content. Editing context identifiers keep history associated with the correct arrangement entry even when two entries contain the same underlying idea. History is session-local.
+[loopHistory.ts](../src/music/loopHistory.ts) tracks current, saved, undo and redo snapshots of immutable musical documents. Explicit generation, variation, tempo changes, and edits/rerolls are undoable. Opening a saved loop restores its musical settings. Generation settings apply to the next full generation, the Current tempo control changes the existing loop, and audible toggles change monitoring only. Keep selections constrain subsequent Vary operations. Generate and explicit layer rerolls remain available. Variation is an edit in the current history context and preserves the saved checkpoint until an explicit save. Saved loops retain their full performed content. Editing context identifiers keep history associated with the correct arrangement entry even when two entries contain the same underlying idea. History is session-local.
 
 ### Shared audio rendering
 
@@ -120,7 +128,7 @@ The application uses browser-local data scoped to the website origin. Relevant s
 | Managed localStorage key | Purpose |
 | --- | --- |
 | `loop-forge-arrangement-library` | Saved arrangements and lyrics. |
-| `loop-forge-studio-draft` | Canonical current and saved loop snapshots, future settings, audible layers, arrangement draft and editing IDs. |
+| `loop-forge-studio-draft` | Canonical current and saved loop snapshots, future settings, audible layers, Keep selections, variation strength, arrangement draft and editing IDs. |
 | `loop-forge-volume` | Master volume. |
 | `loop-forge-theme` | UI theme. |
 
@@ -145,8 +153,8 @@ The cloud integration is optional. Its authorization requires network access, a 
 | Legacy musical loss | Older documents may already have flattened dynamics, changed roots, or out-of-bound events. Migration preserves stored evidence; missing original performance cannot be recovered. |
 | Audio boundaries and resources | A loop file matches steady repetition. Live playback starts without previous tails. One-shots have finite length and extreme pitches need substantial transposition. Browser memory, audio scheduling under heavy load and output-device processing can affect results. |
 | Output format limits | MIDI has finite timing and velocity resolution. Overlapping identical pitches have distinct voice tracks, with channel sharing when necessary for General MIDI drums or when spare channels are exhausted. The canonical document retains original event precision. |
-| Musical development | Phase 03 introduces functional harmony, modal color and harmonic interaction. Meter, major/minor controls and two-/four-bar generation remain the current limits. Persistent motif identity, groove interaction and automatic song development remain Phases 05–07. |
-| Creative workflow | Undo/redo history is session-local. Persistent candidate browsing, comparison, locks and advanced variations remain Phase 04. |
+| Musical development | Phase 04 adds local, related variations to Phase 03 harmony. Meter, major/minor controls and two-/four-bar generation remain the current limits. Broader groove intelligence, extended motif development and automatic song development remain Phases 05–07. |
+| Creative workflow | Undo/redo history is session-local. Variations carry lightweight lineage. Saving promising interpretations to the arrangement and Library preserves their canonical snapshots across sessions. |
 | Verification | `npm test` uses the supported Node built-in test runner with a small local module-resolution hook. `npm run test:audio` compares a real-time Chrome AudioWorklet capture against decoded WAV output. Human listening and DAW evaluation remain essential. |
 
 ## Approved architectural direction
@@ -178,6 +186,6 @@ Canonical musical events
 
 ## Planned improvements and experimental possibilities
 
-Phase 01 established the musical document, Phase 02 aligned playback and audio export, and Phase 03 developed harmonic generation using modern Tonal capabilities. Later phases will develop non-destructive variation, groove intelligence, motif and song-sketch development, and musical input and interoperability. See the [roadmap](ROADMAP.md).
+Phase 01 established the musical document, Phase 02 aligned playback and audio export, Phase 03 developed harmonic generation using modern Tonal capabilities, and Phase 04 added non-destructive related variation. Later phases will develop groove intelligence, motif and song-sketch development, and musical input and interoperability. See the [roadmap](ROADMAP.md).
 
 Experimental composition possibilities include constrained Markov processes, candidate ranking, local machine-learning inference and preference-based generation. These are research candidates whose adoption depends on demonstrated creative benefits. The application currently generates music using rule-based and probabilistic code. AI integrations remain optional.

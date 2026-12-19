@@ -17,6 +17,7 @@ import { createStoredArrangement, loadStoredArrangements, saveStoredArrangements
 import { DEFAULT_SETTINGS } from "../src/music/constants";
 import { applyEditableLoopChanges, createEditableLoopFromGeneratedLoop } from "../src/music/editor";
 import { generateLoop, rerollGeneratedLoopLayer } from "../src/music/generator";
+import { varyLoop } from "../src/music/variation";
 import type { GeneratedLoop } from "../src/music/types";
 
 class MemoryStorage implements Storage {
@@ -163,6 +164,37 @@ test("generated, edited and rerolled loops survive the actual draft and library 
     saveStoredArrangements([arrangement], storage);
     assert.deepEqual(loadStoredArrangements(storage), [arrangement]);
   }
+});
+
+test("Keep and Vary drafts, library arrangements and backups preserve lineage and the original idea", () => {
+  const storage = new MemoryStorage();
+  const original = generateLoop({ ...DEFAULT_SETTINGS, key: "Eb", scale: "Minor" }, 701);
+  const kept = { chords: false, melody: true, bass: false, drums: true };
+  const varied = varyLoop(original, "strong", kept, 702);
+  const payload: StudioDraftPayload = {
+    ...draft(varied),
+    savedLoop: original,
+    savedLoops: [
+      { id: "parent", name: "Original", seconds: 9, loop: original },
+      { id: "child", name: "Variation", seconds: 9, loop: varied },
+    ],
+    preservedLayers: kept,
+    variationStrength: "strong",
+  };
+  saveStudioDraft(payload, storage);
+  assert.deepEqual(loadStudioDraft(storage), payload);
+  const arrangement = createStoredArrangement("Related ideas", "", payload.savedLoops);
+  saveStoredArrangements([arrangement], storage);
+  const backup = serializeAppBackup(createAppBackupPayload(storage));
+  const restored = new MemoryStorage();
+  restoreAppBackup(parseAppBackup(backup), restored);
+  assert.deepEqual(loadStudioDraft(restored), payload);
+  assert.deepEqual(loadStoredArrangements(restored), [arrangement]);
+  assert.deepEqual(varied.melody, original.melody);
+  assert.deepEqual(varied.drums, original.drums);
+  const invalid = structuredClone(varied);
+  invalid.generation!.variation!.seed = -1;
+  assert.throws(() => normalizeGeneratedLoop(invalid), /Variation seed/);
 });
 
 test("legacy loops migrate without quantization, preserving explicit root and existing boundary spill", () => {

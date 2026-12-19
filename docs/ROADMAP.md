@@ -2,7 +2,7 @@
 
 The roadmap expresses the approved strategic direction for LoopForge's evolution. The [product vision](PRODUCT_VISION.md) defines the intended creative experience. The [project status](PROJECT_STATUS.md) records current progress and verification.
 
-Phases 00–02 are complete, with practical user evaluation of Phases 01 and 02. Phase 03 is implemented for local evaluation. Phases 04–09 remain planned and require separate authorization.
+Phases 00–02 are complete, with practical user evaluation of Phases 01 and 02. Phases 03 and 04 are implemented for local evaluation. Phases 05–09 remain planned and require separate authorization.
 
 ## Phase 00 – Project Governance & Documentation
 
@@ -43,6 +43,8 @@ Evaluate and adopt modern Tonal capabilities.
 
 ## Phase 04 – Keep & Vary
 
+**Status:** Implemented for local evaluation. See the [phase record](phases/phase-04-keep-and-vary.md).
+
 Introduce non-destructive creative exploration.
 
 - Musical locks and alternative musical candidates.
@@ -59,7 +61,7 @@ Improve rhythmic relationships and expressive performance.
 
 ## Phase 06 – Motif & Hook Engine
 
-Introduce persistent musical identity.
+Develop persistent musical identity further, building on Phase 04's motif descriptions, transformations and lineage.
 
 - Recognizable motifs and memorable hooks.
 - Phrase development, repetition and variation.

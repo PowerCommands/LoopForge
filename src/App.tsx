@@ -39,8 +39,9 @@ import {
 } from "./music/arrangementLibrary";
 import { DEFAULT_SEQUENCE_SETTINGS, DEFAULT_SETTINGS, KEY_OPTIONS, normalizeLoopSettings, SECTION_OPTIONS } from "./music/constants";
 import { generateLoop, rerollGeneratedLoopLayer } from "./music/generator";
+import { varyLoop } from "./music/variation";
 import { downloadArrangementMidi, exportLoopToMidi } from "./midi/exportMidi";
-import type { GeneratedLoop, LayerName, LayerToggles, LoopSettings, Mood, SavedLoop, ScaleType, Section } from "./music/types";
+import type { GeneratedLoop, LayerName, LayerToggles, LoopSettings, Mood, SavedLoop, ScaleType, Section, VariationStrength } from "./music/types";
 import { APP_STORAGE_KEYS, loadStudioDraft, readStoredVolume, saveStudioDraft } from "./lib/appStorage";
 import { audibleLayersForLoop, createLoopHistory, loopHistoryReducer, loopsEqual } from "./music/loopHistory";
 import { playbackEngine } from "./playback/transport";
@@ -57,6 +58,7 @@ const SECTION_LABELS: Record<Section, string> = {
 const AUTOPLAY_STORAGE_KEY = "loop-forge-autoplay";
 const VOLUME_STORAGE_KEY = "loop-forge-volume";
 const SAMPLE_LOAD_ERROR = "Audio samples could not be loaded. Try playback or WAV export again.";
+const NO_PRESERVED_LAYERS: LayerToggles = { chords: false, melody: false, bass: false, drums: false };
 const SETTINGS_COOKIE_KEYS = {
   key: "loop-forge-key",
   scale: "loop-forge-scale",
@@ -78,6 +80,8 @@ interface StudioDraftState {
   loop: GeneratedLoop;
   savedLoop: GeneratedLoop;
   audibleLayers: LayerToggles;
+  preservedLayers: LayerToggles;
+  variationStrength: VariationStrength;
   savedLoops: SavedLoop[];
   arrangementName: string;
   arrangementUrl: string;
@@ -178,6 +182,8 @@ function loadStudioDraftState(): StudioDraftState {
         loop,
         savedLoop: draft.savedLoop ?? loop,
         audibleLayers: draft.audibleLayers ?? audibleLayersForLoop(loop),
+        preservedLayers: draft.preservedLayers ?? NO_PRESERVED_LAYERS,
+        variationStrength: draft.variationStrength ?? "moderate",
         error: null,
       };
     }
@@ -191,6 +197,8 @@ function loadStudioDraftState(): StudioDraftState {
     loop,
     savedLoop: loop,
     audibleLayers: audibleLayersForLoop(loop),
+    preservedLayers: NO_PRESERVED_LAYERS,
+    variationStrength: "moderate",
     savedLoops: [],
     arrangementName: "",
     arrangementUrl: "",
@@ -219,6 +227,9 @@ export default function App() {
   const { loop: currentLoop, savedLoop: savedCurrentLoop, editingSavedLoopId, undo: undoStack, redo: redoStack } = history;
   const editableLoop = useMemo(() => createEditableLoopFromGeneratedLoop(currentLoop), [currentLoop]);
   const [audibleLayers, setAudibleLayers] = useState(initialStudioDraft.audibleLayers);
+  const [preservedLayers, setPreservedLayers] = useState(initialStudioDraft.preservedLayers);
+  const [variationStrength, setVariationStrength] = useState(initialStudioDraft.variationStrength);
+  const [variationStatus, setVariationStatus] = useState<string | null>(null);
   const [draftError, setDraftError] = useState(initialStudioDraft.error);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [preferenceError, setPreferenceError] = useState<string | null>(null);
@@ -252,6 +263,11 @@ export default function App() {
     loop: null,
   });
   const canGenerate = Object.values(settings.layers).some(Boolean);
+  const currentContent = audibleLayersForLoop(currentLoop);
+  const canVary = (Object.keys(currentContent) as LayerName[]).some((layer) => currentContent[layer] && !preservedLayers[layer]);
+  const varyHint = Object.values(currentContent).some(Boolean)
+    ? "Clear Keep on a layer with musical material to enable Vary."
+    : "Generate a loop to create variations.";
   const topBarStatus = `${currentLoop.settings.key} ${currentLoop.settings.scale} · ${currentLoop.settings.tempo} BPM · ${SECTION_LABELS[currentLoop.settings.section]}`;
 
   useEffect(() => {
@@ -335,6 +351,8 @@ export default function App() {
         loop: currentLoop,
         savedLoop: savedCurrentLoop,
         audibleLayers,
+        preservedLayers,
+        variationStrength,
         savedLoops,
         arrangementName,
         arrangementUrl,
@@ -346,7 +364,7 @@ export default function App() {
       console.error(cause);
       setDraftError("The studio draft could not be saved. Existing stored data is preserved. Review storage in Settings.");
     }
-  }, [arrangementName, arrangementUrl, currentLoop, editingArrangementId, editingSavedLoopId, savedCurrentLoop, savedLoops, settings, audibleLayers]);
+  }, [arrangementName, arrangementUrl, currentLoop, editingArrangementId, editingSavedLoopId, savedCurrentLoop, savedLoops, settings, audibleLayers, preservedLayers, variationStrength]);
 
   const stopPlayback = () => {
     playbackRequestRef.current++;
@@ -400,6 +418,7 @@ export default function App() {
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement ||
+        (target instanceof HTMLElement && target.matches("button:focus-visible")) ||
         target?.isContentEditable
       ) {
         return;
@@ -440,7 +459,28 @@ export default function App() {
     stopPlayback();
     dispatchLoop({ type: "open", loop: nextLoop, editingSavedLoopId: null });
     setAudibleLayers(layers);
+    setPreservedLayers(NO_PRESERVED_LAYERS);
+    setVariationStatus(null);
     if (autoplay) await playStudio(nextLoop, layers);
+  };
+
+  const handleVary = async () => {
+    if (!canVary) return;
+    let nextLoop: GeneratedLoop;
+    try {
+      nextLoop = varyLoop(currentLoop, variationStrength, preservedLayers);
+    } catch (cause) {
+      console.error(cause);
+      setVariationStatus("Variation could not be created. Try again or change the preserved layers.");
+      return;
+    }
+    if (loopsEqual(currentLoop, nextLoop)) {
+      setVariationStatus("No compatible variation found. Try again, change strength or unkeep another layer.");
+      return;
+    }
+    dispatchLoop({ type: "edit", loop: nextLoop });
+    setVariationStatus("Variation created. Undo and Redo to compare.");
+    if (playbackModeRef.current === "studio" || autoplay) await playStudio(nextLoop);
   };
 
   const handleRerollLayer = async (layer: LayerName) => {
@@ -449,6 +489,7 @@ export default function App() {
     const wasPlaying = playbackModeRef.current === "studio";
     dispatchLoop({ type: "edit", loop: nextLoop });
     setAudibleLayers(layers);
+    setVariationStatus(null);
     if (wasPlaying || autoplay) await playStudio(nextLoop, layers);
   };
 
@@ -634,6 +675,9 @@ export default function App() {
     dispatchLoop({ type: "restore", loop: studioDraft.loop, savedLoop: studioDraft.savedLoop, editingSavedLoopId: studioDraft.editingSavedLoopId });
     setDraftError(studioDraft.error);
     setAudibleLayers(studioDraft.audibleLayers);
+    setPreservedLayers(studioDraft.preservedLayers);
+    setVariationStrength(studioDraft.variationStrength);
+    setVariationStatus(null);
     setSavedLoops(studioDraft.savedLoops);
     setArrangementName(studioDraft.arrangementName);
     setArrangementUrl(studioDraft.arrangementUrl);
@@ -674,6 +718,8 @@ export default function App() {
     dispatchLoop({ type: "open", loop, editingSavedLoopId: savedLoop.id });
     setSettings(loop.settings);
     setAudibleLayers(audibleLayersForLoop(loop));
+    setPreservedLayers(NO_PRESERVED_LAYERS);
+    setVariationStatus(null);
     setActiveView("studio");
   };
 
@@ -681,11 +727,19 @@ export default function App() {
     const next = loopHistoryReducer(history, { type });
     if (next === history) return;
     dispatchLoop({ type });
+    setVariationStatus(null);
     if (next.contextId !== history.contextId) {
       setSettings(next.loop.settings);
       setAudibleLayers(audibleLayersForLoop(next.loop));
+      setPreservedLayers(NO_PRESERVED_LAYERS);
     }
-    if (playbackModeRef.current === "studio") stopPlayback();
+    if (playbackModeRef.current === "studio") {
+      if (next.contextId === history.contextId) {
+        void playStudio(next.loop);
+      } else {
+        stopPlayback();
+      }
+    }
   };
 
   const handleCurrentLoopUndo = () => handleHistoryChange("undo");
@@ -702,6 +756,7 @@ export default function App() {
     }
     setAudibleLayers(layers);
     dispatchLoop({ type: "edit", loop });
+    setVariationStatus(null);
     if (playbackModeRef.current === "studio") await playStudio(loop, layers);
   };
 
@@ -773,20 +828,33 @@ export default function App() {
               settings={settings}
               loop={currentLoop}
               audibleLayers={audibleLayers}
+              preservedLayers={preservedLayers}
+              variationStrength={variationStrength}
+              variationStatus={canVary ? variationStatus : varyHint}
               keyOptions={KEY_OPTIONS}
               scaleOptions={SCALE_OPTIONS}
               moodOptions={MOOD_OPTIONS}
               sectionOptions={SECTION_OPTIONS.map((section) => ({ value: section, label: SECTION_LABELS[section] }))}
               canGenerate={canGenerate}
+              canVary={canVary}
               hasCurrentLoop={Boolean(savedCurrentLoop)}
               isPlaying={isPlaying}
               autoplay={autoplay}
               onUpdateSetting={updateSettings}
               onUpdateCurrentTempo={(tempo) => void changeCurrentLoop({ ...currentLoop, settings: { ...currentLoop.settings, tempo } })}
               onUpdateLayers={handleUpdateLayers}
+              onPreservedLayersChange={(layers) => {
+                setPreservedLayers(layers);
+                setVariationStatus(null);
+              }}
+              onVariationStrengthChange={(strength) => {
+                setVariationStrength(strength);
+                setVariationStatus(null);
+              }}
               onRerollLayer={handleRerollLayer}
               onAutoplayChange={setAutoplay}
               onGenerate={handleGenerate}
+              onVary={handleVary}
               onPlay={handlePlay}
               onStop={handleStop}
               onExportMidi={handleExport}

@@ -321,7 +321,7 @@ function intendedBassNotes(
   return basses;
 }
 
-function bassSymbol(symbol: string, root: string, bassNote: number, tones: readonly string[]): string {
+export function bassSymbol(symbol: string, root: string, bassNote: number, tones: readonly string[]): string {
   if (bassNote % 12 === Note.chroma(root)) return symbol;
   const bass = tones.find((tone) => Note.chroma(tone) === bassNote % 12) ?? Note.pitchClass(Note.fromMidi(bassNote));
   return `${symbol}/${bass}`;

@@ -5,34 +5,32 @@
 | Item | Status |
 | --- | --- |
 | Application | `0.1.0` in package.json. LoopForge 2.0 is the strategic direction. |
-| Current phase | [Phase 03 – Modern Tonal Integration](phases/phase-03-modern-tonal-integration.md) implemented in the working tree, ready for practical listening evaluation. |
-| Baseline | `266b8f1`, [Phase 02](phases/phase-02-playback-and-export.md), tested and approved by the user through practical listening. |
+| Current phase | [Phase 04 – Keep & Vary](phases/phase-04-keep-and-vary.md) implemented in the working tree for practical listening evaluation. |
+| Baseline | `c2f7821`, [Phase 03](phases/phase-03-modern-tonal-integration.md), with Phase 01–02 user-evaluated improvements. |
 | Ready for evaluation | Local production build in `dist/`. Use `npm run preview`. |
-| Recommended next phase | Phase 04 – Keep & Vary after Phase 03 evaluation and separate authorization. |
+| Recommended next phase | Phase 05 – Groove Intelligence after Phase 04 evaluation and separate authorization. |
 
 ## Current implementation
 
-`GeneratedLoop` schema 2 remains the authoritative musical document. Generation engine 3.0.0 uses Tonal 6.20.0 for key and mode harmony, chord identity, functional analysis and full-voice path search. Mood-weighted progression generation, richer chord colors, selected modal borrowing, inversion and pedal intent, cyclic voice leading, melodic tension/resolution and bass approaches replace the older fixed-octave triad generation. Chord rerolls retain the progression and vary performed voicings and dynamics. Expressive timing, non-destructive editing, independent rerolls, undo/redo, persistence, legacy migration and backup restoration keep their established contracts.
+Studio supports Keep selections for chords, melody, bass and drums, with three variation strengths. A variation develops an accepted loop in the existing editing and history context. Kept layer records remain exact, including timing, pitch, gates, velocity and intended chord identity. Shared harmonic context, motif transformations, voice leading, phrase roles, register and rhythmic coordination provide related alternatives. Generate and independent layer rerolls remain available. Undo and redo compare versions, and the current draft and Library store canonical snapshots. The draft persists Keep choices and variation strength.
 
-Live playback and WAV use the same local piano and drum samples, tempo map, independent voices, envelopes and protected mix from Phase 02. The listening slider attenuates the mix. Full listening volume matches WAV level before device processing. Studio mute affects repeating playback only. MIDI and WAV keep every stored layer. Loop WAVs are exact-length repeating cycles and arrangement WAVs retain natural releases. Both use stereo 48 kHz 24-bit PCM. The application remains browser-local with optional Dropbox exchange.
+The authoritative `GeneratedLoop` schema 2 document now supports optional variation lineage, including parent content fingerprint, variation seed, strength, kept layers, motif ID and engine version. Phase 04 variation engine 4.0.0 uses the existing Phase 03 generation engine 3.0.0, Tonal 6.20.0 and deterministic layer streams. No dependencies changed. Phase 01 editing/migration and Phase 02 shared live and offline audio rendering remain the established paths. MIDI and WAV retain stored layers independently of listening selections. Browser-local persistence, validated backups and optional Dropbox exchange continue to use full performed documents.
 
-See [Architecture](ARCHITECTURE.md), [ADR 0002](decisions/0002-musical-document-and-timing.md), [ADR 0003](decisions/0003-shared-audio-rendering.md) and [ADR 0004](decisions/0004-shared-harmony-and-voice-leading.md).
+See [Architecture](ARCHITECTURE.md), [ADR 0005](decisions/0005-musical-identity-and-variation.md), and earlier [decisions](decisions/).
 
 ## Verification
 
-- All 42 Node tests passed on Node 22.24.0, including the existing 37 regressions and five new harmonic tests. TypeScript and the production Vite build passed. Existing Browserslist data warning remains.
-- The new 144-loop harmonic matrix observed average cyclic voice movement of 2.67 semitones against 3.43 for the same chords in a fixed octave. 497/497 melodic tensions resolved stepwise, and 524/524 new bass-span anchors matched the intended bass.
-- `npm run test:audio` passed in isolated Chrome. Nine stereo comparisons covered 460 attacks with zero measured lag, waveform correlation rounded to 1.0000000, and no clipping or gaps. Layer balance, repeated WAVs at zero volume, retries, session checks and a 12-section render passed.
-- A separate isolated Chrome production test confirmed generation, chord labels, editing context, independent rerolls, undo/redo, transposition, playback, Studio and Library MIDI/WAV exports, different arrangement tempos and reload persistence.
-- Tonal-only dependency upgrade verified against current registry metadata. Production audit passed with zero known vulnerabilities. The full audit retains 10 development findings, including the Vite advisory.
-- Docker daemon permission denied on the Windows engine pipe prevented image verification. No deployment took place.
+- All 42 baseline tests passed before development. The complete final suite passed 51/51 tests on Node 22.24.0, including deterministic fixtures, Keep across all combinations, musical diagnostics, repeated variation, undo/redo, persistence, Library, backup round-trips and MIDI. TypeScript and the production Vite build passed. Existing Browserslist data warning remains.
+- A 144-loop matrix evaluated 432 variations across keys, scales, moods, lengths, tempos, grooves, density, section profiles and registers. Subtle retained all 2,550 melody IDs, Strong developed 213 call-derived responses, and all 1,467 bass anchors matched intended pitch class. All 659 measured melodic tensions resolved stepwise. Additional multi-lock and repeated-variation diagnostics passed.
+- The Chrome audio suite passed all 12 live/WAV comparisons, including three variation cases. All 712 attacks matched expected frames, with zero measured lag and waveform correlation rounded to 1.0000000. Earlier level, monitoring, retry and session checks passed.
+- Isolated production Chrome smoke testing passed Keep and Vary, undo/redo during playback, save/add, Library, existing editing and reroll controls, actual MIDI/WAV exports and reload. See the [Phase 04 report](phases/phase-04-keep-and-vary.md) for measurements.
+- Docker image verification was blocked by permission denied on the Windows Docker engine pipe, including an escalated build attempt. No production deployment took place.
 
 ## Limitations and next step
 
-- Subjective listening was unavailable. The [Phase 03 report](phases/phase-03-modern-tonal-integration.md) includes practical listening scenarios for the user. Other browsers, audio devices and DAW import remain unverified.
-- Major/minor selection, two-/four-bar generation and the existing Studio controls remain. Modal inflections occur internally. Persistent motif identity, groove interaction and automatic section development are later work.
-- Sample length, extreme transposition, browser memory and real-time scheduling under heavy load remain practical limits. MIDI retains finite timing, velocity and channel precision.
-- Previously lost legacy musical information cannot be reconstructed. Undo/redo remains session-local. Further composition and variation work belongs to the [roadmap](ROADMAP.md).
-- The original [evolution assessment](assessments/evolution-assessment-2026-12-19.md) remains unavailable. Vite and Dropbox maintenance concerns and the historical [Nginx security review](../NGINX_SECURITY_UPDATE.md) remain separate. Production state is unverified.
+- Subjective listening was unavailable. The [Phase 04 report](phases/phase-04-keep-and-vary.md) includes listening scenarios. Other browsers, audio devices and DAW imports remain unverified.
+- Strong development uses local two-/four-bar call and response heuristics. Edited or highly constrained material can limit transformations. Broader groove intelligence, extended motif development and automatic section development remain future work.
+- Undo/redo remains session-local. Persistent selected versions are saved as full Library snapshots. Original parent content is required to reproduce an earlier variation.
+- Prior legacy losses cannot be reconstructed. Browser memory, finite sample length, extreme transposition, scheduling under load and MIDI precision remain practical limits. The existing development-dependency findings and Dropbox maintenance concerns remain separate. The original [evolution assessment](assessments/evolution-assessment-2026-12-19.md) remains unavailable and the live production state is unverified.
 
 Start subsequent work with [AGENTS.md](../AGENTS.md). Review the [vision](PRODUCT_VISION.md), [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md), [decisions](decisions/), [phase records](phases/) and [changelog](../CHANGELOG.md). Await separate authorization for further development.

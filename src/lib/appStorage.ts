@@ -1,8 +1,8 @@
 import { normalizeGeneratedLoop, normalizeSavedLoop } from "../music/arrangement";
 import { parseStoredArrangements } from "../music/arrangementLibrary";
 import { requireArray, requireId, requireRecord, requireString, requireUniqueIds } from "../music/documentValidation";
-import { parseLayerToggles, parseLoopSettings } from "../music/musicalDocument";
-import type { GeneratedLoop, LayerToggles, LoopSettings, SavedLoop } from "../music/types";
+import { parseLayerToggles, parseLoopSettings, parseVariationStrength } from "../music/musicalDocument";
+import type { GeneratedLoop, LayerToggles, LoopSettings, SavedLoop, VariationStrength } from "../music/types";
 import { APP_STORAGE_KEYS } from "./storageKeys";
 
 export { APP_STORAGE_KEYS } from "./storageKeys";
@@ -18,6 +18,8 @@ export interface StudioDraftPayload {
   editingArrangementId: string | null;
   editingSavedLoopId: string | null;
   audibleLayers?: LayerToggles;
+  preservedLayers?: LayerToggles;
+  variationStrength?: VariationStrength;
 }
 
 export function parseStudioDraft(value: unknown): StudioDraftPayload {
@@ -47,6 +49,8 @@ export function parseStudioDraft(value: unknown): StudioDraftPayload {
     editingArrangementId: record.editingArrangementId == null ? null : requireId(record.editingArrangementId, "Edited arrangement identifier"),
     editingSavedLoopId: record.editingSavedLoopId == null ? null : requireId(record.editingSavedLoopId, "Edited loop identifier"),
     ...(record.audibleLayers !== undefined && { audibleLayers: parseLayerToggles(record.audibleLayers) }),
+    ...(record.preservedLayers !== undefined && { preservedLayers: parseLayerToggles(record.preservedLayers) }),
+    ...(record.variationStrength !== undefined && { variationStrength: parseVariationStrength(record.variationStrength) }),
   };
 }
 

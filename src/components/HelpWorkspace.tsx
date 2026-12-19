@@ -7,6 +7,11 @@ const HELP_SECTIONS = [
       "Choose key, scale, tempo, loop length, mood, generation layers and sequence settings for the next new idea. Current tempo changes the existing loop, and audible layers control monitoring independently. Reroll a layer to regenerate it in the current loop's musical context. Undo and redo also work after generation and rerolls.",
   },
   {
+    title: "Keep & Vary",
+    body:
+      "After listening to an idea, check Keep beside the layers you want to preserve. Choose Subtle for a close interpretation, Moderate to develop the phrase, or Strong for broader changes in the accompaniment and response. Vary works on the current loop, with every kept event preserved. Undo and redo let you compare versions. Hear controls monitoring; individual rerolls replace the selected part. Generate starts a fresh idea and clears the Keep selection. Add a promising variation to your arrangement to retain it for Library use.",
+  },
+  {
     title: "Piano Roll",
     body:
       "The Piano Roll shows the current loop as editable notes for chords, melody, and bass. You can move notes, resize them, delete them, transpose the whole loop, and switch the active edit layer without changing the basic timing grid.",
@@ -44,7 +49,7 @@ const HELP_SECTIONS = [
   {
     title: "Typical Workflow",
     body:
-      "A common flow is: generate a loop in Studio, refine it in the Piano Roll, Save when the edit is approved, Add it to the Arrangement, repeat for more sections, then save the full arrangement to Library and continue with lyrics or export.",
+      "Generate and listen in Studio. Keep promising layers, vary the idea and compare versions. Refine in the Piano Roll, Save an approved edit, then Add the loop to the Arrangement. Collect further ideas and save the arrangement to Library for lyrics or export.",
   },
 ] as const;
 

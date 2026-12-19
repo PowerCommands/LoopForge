@@ -10,7 +10,7 @@ import {
   requireString,
   requireUniqueIds,
 } from "./documentValidation";
-import type { ChordEvent, DrumEvent, GeneratedLoop, LayerToggles, LoopLength, LoopSettings, TimedNote } from "./types";
+import type { ChordEvent, DrumEvent, GeneratedLoop, LayerToggles, LoopLength, LoopSettings, TimedNote, VariationLineage, VariationStrength } from "./types";
 
 const LAYERS = ["chords", "melody", "bass", "drums"] as const;
 const MOODS = ["Balanced", "Dark", "Bright", "Sparse", "Intense", "Calm"];
@@ -195,6 +195,25 @@ function parseGeneration(value: unknown): NonNullable<GeneratedLoop["generation"
       bass: revision("bass"),
       drums: revision("drums"),
     },
+    ...(record.variation !== undefined && { variation: parseVariationLineage(record.variation) }),
+  };
+}
+
+export function parseVariationStrength(value: unknown): VariationStrength {
+  if (value === "subtle" || value === "moderate" || value === "strong") return value;
+  throw new Error("Unknown variation strength.");
+}
+
+function parseVariationLineage(value: unknown): VariationLineage {
+  const record = requireRecord(value, "Variation lineage");
+  return {
+    parentLoopId: requireId(record.parentLoopId, "Parent loop identifier"),
+    parentRevisionId: requireId(record.parentRevisionId, "Parent revision identifier"),
+    seed: requireInteger(record.seed, "Variation seed", 0, 0xffffffff),
+    engineVersion: requireId(record.engineVersion, "Variation engine version"),
+    strength: parseVariationStrength(record.strength),
+    preservedLayers: parseLayerToggles(record.preservedLayers),
+    motifId: requireId(record.motifId, "Motif identifier"),
   };
 }
 

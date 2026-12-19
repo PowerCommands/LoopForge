@@ -14,7 +14,7 @@ import {
   SEQUENCE_STYLE_OPTIONS,
   SEQUENCE_VARIATION_OPTIONS,
 } from "../music/constants";
-import type { GeneratedLoop, LayerName, LoopSettings, Mood, ScaleType, LayerToggles, Section } from "../music/types";
+import type { GeneratedLoop, LayerName, LoopSettings, Mood, ScaleType, LayerToggles, Section, VariationStrength } from "../music/types";
 
 interface SectionOption {
   value: Section;
@@ -24,21 +24,28 @@ interface SectionOption {
 interface LeftSidebarProps {
   settings: LoopSettings;
   audibleLayers: LayerToggles;
+  preservedLayers: LayerToggles;
+  variationStrength: VariationStrength;
+  variationStatus: string | null;
   loop: GeneratedLoop | null;
   keyOptions: readonly string[];
   scaleOptions: readonly ScaleType[];
   moodOptions: readonly Mood[];
   sectionOptions: readonly SectionOption[];
   canGenerate: boolean;
+  canVary: boolean;
   hasCurrentLoop: boolean;
   isPlaying: boolean;
   autoplay: boolean;
   onUpdateSetting: <K extends keyof LoopSettings>(key: K, value: LoopSettings[K]) => void;
   onUpdateCurrentTempo: (tempo: number) => void;
   onUpdateLayers: (layers: LayerToggles) => void;
+  onPreservedLayersChange: (layers: LayerToggles) => void;
+  onVariationStrengthChange: (strength: VariationStrength) => void;
   onRerollLayer: (layer: LayerName) => void;
   onAutoplayChange: (autoplay: boolean) => void;
   onGenerate: () => void;
+  onVary: () => void;
   onPlay: () => void;
   onStop: () => void;
   onExportMidi: () => void;
@@ -50,21 +57,28 @@ interface LeftSidebarProps {
 export function LeftSidebar({
   settings,
   audibleLayers,
+  preservedLayers,
+  variationStrength,
+  variationStatus,
   loop,
   keyOptions,
   scaleOptions,
   moodOptions,
   sectionOptions,
   canGenerate,
+  canVary,
   hasCurrentLoop,
   isPlaying,
   autoplay,
   onUpdateSetting,
   onUpdateCurrentTempo,
   onUpdateLayers,
+  onPreservedLayersChange,
+  onVariationStrengthChange,
   onRerollLayer,
   onAutoplayChange,
   onGenerate,
+  onVary,
   onPlay,
   onStop,
   onExportMidi,
@@ -222,7 +236,7 @@ export function LeftSidebar({
                   </Select>
                 </ControlField>
 
-                <ControlField label="Variation" htmlFor="sequence-variation">
+                <ControlField label="Pattern Variation" htmlFor="sequence-variation">
                   <Select
                     id="sequence-variation"
                     value={settings.sequence.variation}
@@ -307,14 +321,40 @@ export function LeftSidebar({
             <CardTitle>Layers</CardTitle>
           </CardHeader>
           <CardContent>
-            <ControlField label="Audible layers" hint="Muting affects Studio loop playback only.">
-              <LayerToggleGroup
-                value={audibleLayers}
-                onChange={onUpdateLayers}
-                onRerollLayer={onRerollLayer}
-                canReroll={hasCurrentLoop}
-              />
-            </ControlField>
+            <LayerToggleGroup
+              value={audibleLayers}
+              onChange={onUpdateLayers}
+              preservedLayers={preservedLayers}
+              onPreservedLayersChange={onPreservedLayersChange}
+              onRerollLayer={onRerollLayer}
+              canReroll={hasCurrentLoop}
+            />
+            <p className="mt-2 text-xs text-muted-foreground">
+              Hear controls Studio playback only. Keep preserves layers during Vary.
+            </p>
+            <section className="mt-4 rounded-lg border border-border bg-white/45 p-3 dark:bg-white/5" aria-label="Keep &amp; Vary">
+              <div className="flex items-end gap-2">
+                <div className="min-w-0 flex-1">
+                  <ControlField label="Variation strength" htmlFor="variation-strength">
+                    <Select
+                      id="variation-strength"
+                      value={variationStrength}
+                      onChange={(event) => onVariationStrengthChange(event.target.value as VariationStrength)}
+                    >
+                      <option value="subtle">Subtle</option>
+                      <option value="moderate">Moderate</option>
+                      <option value="strong">Strong</option>
+                    </Select>
+                  </ControlField>
+                </div>
+                <Button type="button" className="h-11 shrink-0" title="Vary" onClick={onVary} disabled={!canVary}>
+                  Vary
+                </Button>
+              </div>
+              <p className="mb-0 mt-2 text-xs text-muted-foreground" role="status">
+                {variationStatus ?? "Explore a related idea, then use Undo and Redo to compare."}
+              </p>
+            </section>
             <div className="mt-4">
               <ControlField label="Layers for next Generate">
                 <div className="grid grid-cols-2 gap-2">
@@ -346,7 +386,7 @@ export function LeftSidebar({
         </CardHeader>
         <CardContent>
           <div className="flex flex-nowrap items-center gap-3 overflow-x-auto">
-            <Button type="button" onClick={onGenerate} disabled={!canGenerate} className="shrink-0 px-3" title="Generate">
+            <Button type="button" onClick={onGenerate} disabled={!canGenerate} className="shrink-0 gap-2 px-3" title="Generate">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={iconClassName} aria-hidden="true">
                 <rect x="5" y="5" width="14" height="14" rx="2.5" />
                 <circle cx="9" cy="9" r="1" fill="currentColor" stroke="none" />
@@ -354,6 +394,7 @@ export function LeftSidebar({
                 <circle cx="9" cy="15" r="1" fill="currentColor" stroke="none" />
                 <circle cx="15" cy="15" r="1" fill="currentColor" stroke="none" />
               </svg>
+              Generate
             </Button>
             <Button
               type="button"

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ArrangementLibraryView } from "./components/ArrangementLibraryView";
 import { AppShell } from "./components/AppShell";
 import { LeftSidebar } from "./components/LeftSidebar";
@@ -21,19 +21,13 @@ import {
 import type { ExportFormat } from "./components/ui/export-dialog";
 import {
   cloneGeneratedLoop,
-  cloneSavedLoops,
   createSavedLoop,
-  getDefaultLoopName,
   getLoopSeconds,
-  normalizeGeneratedLoop,
-  normalizeSavedLoop,
 } from "./music/arrangement";
 import {
-  cloneEditableLoop,
+  applyEditableLoopChanges,
   createEditableLoopFromGeneratedLoop,
-  createGeneratedLoopFromEditableLoop,
-  editableLoopsEqual,
-  transposeEditableLoop,
+  transposeGeneratedLoop,
   type EditableLoop,
 } from "./music/editor";
 import {
@@ -45,8 +39,9 @@ import {
 import { DEFAULT_SEQUENCE_SETTINGS, DEFAULT_SETTINGS, KEY_OPTIONS, normalizeLoopSettings, SECTION_OPTIONS } from "./music/constants";
 import { generateLoop, rerollGeneratedLoopLayer } from "./music/generator";
 import { downloadArrangementMidi, exportLoopToMidi } from "./midi/exportMidi";
-import type { GeneratedLoop, LayerName, LoopSettings, Mood, SavedLoop, ScaleType, Section } from "./music/types";
-import { APP_STORAGE_KEYS } from "./lib/appStorage";
+import type { GeneratedLoop, LayerName, LayerToggles, LoopSettings, Mood, SavedLoop, ScaleType, Section } from "./music/types";
+import { APP_STORAGE_KEYS, loadStudioDraft, readStoredVolume, saveStudioDraft } from "./lib/appStorage";
+import { audibleLayersForLoop, createLoopHistory, loopHistoryReducer, loopsEqual } from "./music/loopHistory";
 import { getLoopDurationSeconds, playbackEngine } from "./playback/transport";
 
 const MOOD_OPTIONS: Mood[] = ["Balanced", "Dark", "Bright", "Sparse", "Intense", "Calm"];
@@ -76,26 +71,17 @@ const SETTINGS_COOKIE_KEYS = {
   register: "loop-forge-register",
 } as const;
 
-interface StudioDraftPayload {
-  settings?: Partial<LoopSettings>;
-  loop?: GeneratedLoop;
-  savedLoop?: GeneratedLoop;
-  savedLoops?: SavedLoop[];
-  arrangementName?: string;
-  arrangementUrl?: string;
-  editingArrangementId?: string | null;
-  editingSavedLoopId?: string | null;
-}
-
 interface StudioDraftState {
   settings: LoopSettings;
-  editableLoop: EditableLoop;
-  savedEditableLoop: EditableLoop;
+  loop: GeneratedLoop;
+  savedLoop: GeneratedLoop;
+  audibleLayers: LayerToggles;
   savedLoops: SavedLoop[];
   arrangementName: string;
   arrangementUrl: string;
   editingArrangementId: string | null;
   editingSavedLoopId: string | null;
+  error: string | null;
 }
 
 interface LoopNameDialogState {
@@ -178,98 +164,46 @@ function getInitialSettings(): LoopSettings {
   });
 }
 
-function isGeneratedLoopDraft(value: unknown): value is GeneratedLoop {
-  if (!value || typeof value !== "object") {
-    return false;
-  }
-
-  const candidate = value as Partial<GeneratedLoop>;
-  return (
-    Array.isArray(candidate.chords) &&
-    Array.isArray(candidate.melody) &&
-    Array.isArray(candidate.bass) &&
-    typeof candidate.id === "string"
-  );
-}
-
-function isSavedLoopDraft(value: unknown): value is SavedLoop {
-  if (!value || typeof value !== "object") {
-    return false;
-  }
-
-  const candidate = value as Partial<SavedLoop>;
-  return typeof candidate.id === "string" && typeof candidate.name === "string" && isGeneratedLoopDraft(candidate.loop);
-}
-
 function loadStudioDraftState(): StudioDraftState {
   const fallbackSettings = getInitialSettings();
-  const fallbackLoop = generateLoop(fallbackSettings);
-
-  if (typeof window === "undefined") {
-    return {
-      settings: fallbackSettings,
-      editableLoop: createEditableLoopFromGeneratedLoop(fallbackLoop),
-      savedEditableLoop: createEditableLoopFromGeneratedLoop(fallbackLoop),
-      savedLoops: [],
-      arrangementName: "",
-      arrangementUrl: "",
-      editingArrangementId: null,
-      editingSavedLoopId: null,
-    };
-  }
-
-  const json = window.localStorage.getItem(APP_STORAGE_KEYS.studioDraft);
-
-  if (!json) {
-    return {
-      settings: fallbackSettings,
-      editableLoop: createEditableLoopFromGeneratedLoop(fallbackLoop),
-      savedEditableLoop: createEditableLoopFromGeneratedLoop(fallbackLoop),
-      savedLoops: [],
-      arrangementName: "",
-      arrangementUrl: "",
-      editingArrangementId: null,
-      editingSavedLoopId: null,
-    };
-  }
-
+  let error: string | null = null;
   try {
-    const parsed = JSON.parse(json) as StudioDraftPayload;
-    const loopSettings =
-      parsed.loop && isGeneratedLoopDraft(parsed.loop)
-        ? parsed.loop.settings
-        : parsed.settings;
-    const settings = normalizeLoopSettings(loopSettings ?? fallbackSettings);
-    const loop = parsed.loop && isGeneratedLoopDraft(parsed.loop) ? normalizeGeneratedLoop(parsed.loop) : generateLoop(settings);
-    const savedLoop =
-      parsed.savedLoop && isGeneratedLoopDraft(parsed.savedLoop)
-        ? normalizeGeneratedLoop(parsed.savedLoop)
-        : loop;
-    const savedLoops = Array.isArray(parsed.savedLoops)
-      ? parsed.savedLoops.flatMap((savedLoop) => (isSavedLoopDraft(savedLoop) ? [normalizeSavedLoop(savedLoop)] : []))
-      : [];
+    const draft = loadStudioDraft();
+    if (draft) {
+      const loop = draft.loop ?? draft.savedLoop ?? generateLoop(draft.settings);
+      return {
+        ...draft,
+        loop,
+        savedLoop: draft.savedLoop ?? loop,
+        audibleLayers: draft.audibleLayers ?? audibleLayersForLoop(loop),
+        error: null,
+      };
+    }
+  } catch (cause) {
+    console.error(cause);
+    error = "The stored studio draft could not be read. Its original data is preserved. Use Settings to recover or restore your data.";
+  }
+  const loop = generateLoop(fallbackSettings);
+  return {
+    settings: fallbackSettings,
+    loop,
+    savedLoop: loop,
+    audibleLayers: audibleLayersForLoop(loop),
+    savedLoops: [],
+    arrangementName: "",
+    arrangementUrl: "",
+    editingArrangementId: null,
+    editingSavedLoopId: null,
+    error,
+  };
+}
 
-    return {
-      settings,
-      editableLoop: createEditableLoopFromGeneratedLoop(loop),
-      savedEditableLoop: createEditableLoopFromGeneratedLoop(savedLoop),
-      savedLoops,
-      arrangementName: typeof parsed.arrangementName === "string" ? parsed.arrangementName : "",
-      arrangementUrl: typeof parsed.arrangementUrl === "string" ? parsed.arrangementUrl : "",
-      editingArrangementId: typeof parsed.editingArrangementId === "string" ? parsed.editingArrangementId : null,
-      editingSavedLoopId: typeof parsed.editingSavedLoopId === "string" ? parsed.editingSavedLoopId : null,
-    };
-  } catch {
-    return {
-      settings: fallbackSettings,
-      editableLoop: createEditableLoopFromGeneratedLoop(fallbackLoop),
-      savedEditableLoop: createEditableLoopFromGeneratedLoop(fallbackLoop),
-      savedLoops: [],
-      arrangementName: "",
-      arrangementUrl: "",
-      editingArrangementId: null,
-      editingSavedLoopId: null,
-    };
+function loadLibraryState(): { arrangements: StoredArrangement[]; error: string | null } {
+  try {
+    return { arrangements: loadStoredArrangements(), error: null };
+  } catch (cause) {
+    console.error(cause);
+    return { arrangements: [], error: "The stored arrangement library could not be read. Its original data is preserved. Use Settings to recover or restore your data." };
   }
 }
 
@@ -277,10 +211,17 @@ export default function App() {
   const { setTheme } = useTheme();
   const [initialStudioDraft] = useState<StudioDraftState>(() => loadStudioDraftState());
   const [settings, setSettings] = useState<LoopSettings>(initialStudioDraft.settings);
-  const [editableLoop, setEditableLoop] = useState<EditableLoop>(initialStudioDraft.editableLoop);
-  const [savedEditableLoop, setSavedEditableLoop] = useState<EditableLoop>(initialStudioDraft.savedEditableLoop);
-  const [undoStack, setUndoStack] = useState<EditableLoop[]>([]);
-  const [redoStack, setRedoStack] = useState<EditableLoop[]>([]);
+  const [history, dispatchLoop] = useReducer(loopHistoryReducer, initialStudioDraft, (draft) =>
+    createLoopHistory(draft.loop, draft.savedLoop, draft.editingSavedLoopId),
+  );
+  const { loop: currentLoop, savedLoop: savedCurrentLoop, editingSavedLoopId, undo: undoStack, redo: redoStack } = history;
+  const editableLoop = useMemo(() => createEditableLoopFromGeneratedLoop(currentLoop), [currentLoop]);
+  const [audibleLayers, setAudibleLayers] = useState(initialStudioDraft.audibleLayers);
+  const [draftError, setDraftError] = useState(initialStudioDraft.error);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [preferenceError, setPreferenceError] = useState<string | null>(null);
+  const playbackModeRef = useRef<"studio" | "preview" | "arrangement" | null>(null);
+  const playbackRequestRef = useRef(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [activeView, setActiveView] = useState<"studio" | "library" | "lyrics" | "settings" | "help">("studio");
   const [autoplay, setAutoplay] = useState(() => {
@@ -290,20 +231,14 @@ export default function App() {
 
     return getCookieValue(AUTOPLAY_STORAGE_KEY) === "true";
   });
-  const [volume, setVolume] = useState(() => {
-    if (typeof window === "undefined") {
-      return 0.3;
-    }
-
-    const stored = Number(window.localStorage.getItem(VOLUME_STORAGE_KEY));
-    return Number.isFinite(stored) && stored >= 0 && stored <= 1 ? stored : 0.3;
-  });
+  const [volume, setVolume] = useState(() => typeof window === "undefined" ? 0.3 : readStoredVolume());
   const [savedLoops, setSavedLoops] = useState<SavedLoop[]>(initialStudioDraft.savedLoops);
   const [arrangementName, setArrangementName] = useState(initialStudioDraft.arrangementName);
   const [arrangementUrl, setArrangementUrl] = useState(initialStudioDraft.arrangementUrl);
   const [editingArrangementId, setEditingArrangementId] = useState<string | null>(initialStudioDraft.editingArrangementId);
-  const [editingSavedLoopId, setEditingSavedLoopId] = useState<string | null>(initialStudioDraft.editingSavedLoopId);
-  const [storedArrangements, setStoredArrangements] = useState<StoredArrangement[]>(() => loadStoredArrangements());
+  const [initialLibrary] = useState(loadLibraryState);
+  const [storedArrangements, setStoredArrangements] = useState(initialLibrary.arrangements);
+  const [libraryError, setLibraryError] = useState(initialLibrary.error);
   const [isExportingWav, setIsExportingWav] = useState(false);
   const [wavExportStatus, setWavExportStatus] = useState<string | null>(null);
   const [hasWavExportError, setHasWavExportError] = useState(false);
@@ -313,46 +248,25 @@ export default function App() {
     loop: null,
   });
   const playbackTimeoutRef = useRef<number | null>(null);
-  const currentLoop = useMemo(() => {
-    if (!editableLoop) {
-      return null;
-    }
-
-    return createGeneratedLoopFromEditableLoop(editableLoop, settings.tempo);
-  }, [editableLoop, settings.tempo]);
-  const savedCurrentLoop = useMemo(() => {
-    if (!savedEditableLoop) {
-      return null;
-    }
-
-    return createGeneratedLoopFromEditableLoop(savedEditableLoop, settings.tempo);
-  }, [savedEditableLoop, settings.tempo]);
-
-  const canGenerate = useMemo(
-    () => settings.layers.chords || settings.layers.melody || settings.layers.bass,
-    [settings.layers],
-  );
-  const topBarStatus = useMemo(() => {
-    const key = currentLoop?.settings.key ?? settings.key;
-    const scale = currentLoop?.settings.scale ?? settings.scale;
-    const tempo = settings.tempo;
-
-    const section = currentLoop?.settings.section ?? settings.section;
-
-    return `${key} ${scale} • ${tempo} BPM • ${SECTION_LABELS[section]}`;
-  }, [currentLoop, settings.key, settings.scale, settings.section, settings.tempo]);
-
-  useEffect(() => {
-    playbackEngine.setTempo(settings.tempo);
-  }, [settings.tempo]);
+  const canGenerate = Object.values(settings.layers).some(Boolean);
+  const topBarStatus = `${currentLoop.settings.key} ${currentLoop.settings.scale} · ${currentLoop.settings.tempo} BPM · ${SECTION_LABELS[currentLoop.settings.section]}`;
 
   useEffect(() => {
     playbackEngine.setVolume(volume);
-    window.localStorage.setItem(VOLUME_STORAGE_KEY, String(volume));
+    try {
+      window.localStorage.setItem(VOLUME_STORAGE_KEY, String(volume));
+      setPreferenceError(null);
+    } catch (cause) {
+      console.error(cause);
+      setPreferenceError("The volume preference could not be saved.");
+    }
   }, [volume]);
 
   useEffect(() => {
-    void playbackEngine.preload();
+    void playbackEngine.preload().catch((cause) => {
+      console.error(cause);
+      setPlaybackError("Audio samples could not be loaded. Try playback again.");
+    });
   }, []);
 
   useEffect(() => {
@@ -390,27 +304,34 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    saveStoredArrangements(storedArrangements);
+    try {
+      saveStoredArrangements(storedArrangements);
+      setLibraryError(null);
+    } catch (cause) {
+      console.error(cause);
+      setLibraryError("The arrangement library could not be saved. Existing stored data is preserved. Review storage in Settings.");
+    }
   }, [storedArrangements]);
 
   useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
+    try {
+      saveStudioDraft({
+        settings: normalizeLoopSettings(settings),
+        loop: currentLoop,
+        savedLoop: savedCurrentLoop,
+        audibleLayers,
+        savedLoops,
+        arrangementName,
+        arrangementUrl,
+        editingArrangementId,
+        editingSavedLoopId,
+      });
+      setDraftError(null);
+    } catch (cause) {
+      console.error(cause);
+      setDraftError("The studio draft could not be saved. Existing stored data is preserved. Review storage in Settings.");
     }
-
-    const draft: StudioDraftPayload = {
-      settings,
-      loop: currentLoop ? cloneGeneratedLoop(currentLoop) : undefined,
-      savedLoop: cloneGeneratedLoop(createGeneratedLoopFromEditableLoop(savedEditableLoop, settings.tempo)),
-      savedLoops: cloneSavedLoops(savedLoops),
-      arrangementName,
-      arrangementUrl,
-      editingArrangementId,
-      editingSavedLoopId,
-    };
-
-    window.localStorage.setItem(APP_STORAGE_KEYS.studioDraft, JSON.stringify(draft));
-  }, [arrangementName, arrangementUrl, currentLoop, editingArrangementId, editingSavedLoopId, savedEditableLoop, savedLoops, settings]);
+  }, [arrangementName, arrangementUrl, currentLoop, editingArrangementId, editingSavedLoopId, savedCurrentLoop, savedLoops, settings, audibleLayers]);
 
   const clearPlaybackTimeout = () => {
     if (typeof window === "undefined" || playbackTimeoutRef.current === null) {
@@ -421,25 +342,52 @@ export default function App() {
     playbackTimeoutRef.current = null;
   };
 
-  const startOneShotPlayback = async (loopToPlay: GeneratedLoop) => {
+  const stopPlayback = () => {
+    playbackRequestRef.current++;
     clearPlaybackTimeout();
-    await playbackEngine.playLoopOnce(loopToPlay);
-    setIsPlaying(true);
-
-    if (typeof window === "undefined") {
-      return;
-    }
-
-    playbackTimeoutRef.current = window.setTimeout(() => {
-      playbackTimeoutRef.current = null;
-      setIsPlaying(false);
-    }, Math.ceil(getLoopDurationSeconds(loopToPlay) * 1000) + 120);
+    playbackModeRef.current = null;
+    playbackEngine.stop();
+    setIsPlaying(false);
   };
+
+  const startPlayback = async (
+    mode: "studio" | "preview" | "arrangement",
+    play: () => Promise<boolean>,
+    durationSeconds?: number,
+  ) => {
+    const request = ++playbackRequestRef.current;
+    clearPlaybackTimeout();
+    playbackModeRef.current = mode;
+    setPlaybackError(null);
+    try {
+      if (!await play() || request !== playbackRequestRef.current) return;
+      setIsPlaying(true);
+      if (durationSeconds !== undefined) {
+        playbackTimeoutRef.current = window.setTimeout(() => {
+          playbackTimeoutRef.current = null;
+          playbackModeRef.current = null;
+          setIsPlaying(false);
+        }, Math.ceil(durationSeconds * 1000) + 120);
+      }
+    } catch (cause) {
+      console.error(cause);
+      if (request !== playbackRequestRef.current) return;
+      playbackModeRef.current = null;
+      setIsPlaying(false);
+      setPlaybackError("Playback could not start. Check your audio device and try again.");
+    }
+  };
+
+  const playStudio = (loop: GeneratedLoop, layers = audibleLayers) =>
+    startPlayback("studio", () => playbackEngine.play(loop, layers));
+
+  const startOneShotPlayback = (loop: GeneratedLoop) =>
+    startPlayback("preview", () => playbackEngine.playLoopOnce(loop), getLoopDurationSeconds(loop));
 
   useEffect(() => {
     return () => {
       clearPlaybackTimeout();
-      playbackEngine.dispose();
+      playbackEngine.stop();
     };
   }, []);
 
@@ -463,9 +411,7 @@ export default function App() {
       event.preventDefault();
 
       if (isPlaying) {
-        clearPlaybackTimeout();
-        playbackEngine.stop();
-        setIsPlaying(false);
+        stopPlayback();
         return;
       }
 
@@ -473,13 +419,12 @@ export default function App() {
         return;
       }
 
-      await playbackEngine.play(currentLoop);
-      setIsPlaying(true);
+      await playStudio(currentLoop);
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeView, currentLoop, isPlaying]);
+  }, [activeView, currentLoop, isPlaying, audibleLayers]);
 
   const updateSettings = <K extends keyof LoopSettings>(key: K, value: LoopSettings[K]) => {
     setSettings((current) => ({
@@ -488,116 +433,39 @@ export default function App() {
     }));
   };
 
-  const applyEditableLoopChange = (nextLoop: EditableLoop) => {
-    setEditableLoop((current) => {
-      if (editableLoopsEqual(current, nextLoop)) {
-        return current;
-      }
-
-      setUndoStack((currentUndo) => [...currentUndo, cloneEditableLoop(current)]);
-      setRedoStack([]);
-      return cloneEditableLoop(nextLoop);
-    });
-  };
-
   const handleGenerate = async () => {
-    const nextLoop = generateLoop(settings);
-    const nextEditableLoop = createEditableLoopFromGeneratedLoop(nextLoop);
-    clearPlaybackTimeout();
-    playbackEngine.stop();
-    setEditableLoop(nextEditableLoop);
-    setSavedEditableLoop(cloneEditableLoop(nextEditableLoop));
-    setUndoStack([]);
-    setRedoStack([]);
-    setEditingSavedLoopId(null);
-    setIsPlaying(false);
-
-    if (autoplay) {
-      await playbackEngine.play(nextLoop);
-      setIsPlaying(true);
-    }
+    if (!canGenerate) return;
+    const generationSettings = normalizeLoopSettings(settings);
+    setSettings(generationSettings);
+    const nextLoop = generateLoop(generationSettings);
+    const layers = audibleLayersForLoop(nextLoop);
+    stopPlayback();
+    dispatchLoop({ type: "open", loop: nextLoop, editingSavedLoopId: null });
+    setAudibleLayers(layers);
+    if (autoplay) await playStudio(nextLoop, layers);
   };
 
   const handleRerollLayer = async (layer: LayerName) => {
-    if (!currentLoop) {
-      return;
-    }
-
-    const nextSettings: LoopSettings = {
-      ...settings,
-      layers: {
-        ...settings.layers,
-        [layer]: true,
-      },
-    };
-    const nextLoop = rerollGeneratedLoopLayer(currentLoop, nextSettings, layer);
-    const nextEditableLoop = createEditableLoopFromGeneratedLoop(nextLoop);
-
-    clearPlaybackTimeout();
-    playbackEngine.stop();
-    setSettings(nextSettings);
-    setEditableLoop(nextEditableLoop);
-    setSavedEditableLoop(cloneEditableLoop(nextEditableLoop));
-    setUndoStack([]);
-    setRedoStack([]);
-    setEditingSavedLoopId(null);
-    setIsPlaying(false);
-
-    if (autoplay) {
-      await playbackEngine.play(nextLoop);
-      setIsPlaying(true);
-    }
+    const nextLoop = rerollGeneratedLoopLayer(currentLoop, currentLoop.settings, layer);
+    const layers = { ...audibleLayers, [layer]: true };
+    const wasPlaying = playbackModeRef.current === "studio";
+    dispatchLoop({ type: "edit", loop: nextLoop });
+    setAudibleLayers(layers);
+    if (wasPlaying || autoplay) await playStudio(nextLoop, layers);
   };
 
-  const handleUpdateLayers = async (layers: LoopSettings["layers"]) => {
-    const nextSettings: LoopSettings = {
-      ...settings,
-      layers,
-    };
-    const nextLoop = generateLoop(nextSettings);
-    const nextEditableLoop = createEditableLoopFromGeneratedLoop(nextLoop);
-    const shouldResumePlayback = isPlaying || autoplay;
-
-    clearPlaybackTimeout();
-    playbackEngine.stop();
-    setSettings(nextSettings);
-    setEditableLoop(nextEditableLoop);
-    setSavedEditableLoop(cloneEditableLoop(nextEditableLoop));
-    setUndoStack([]);
-    setRedoStack([]);
-    setEditingSavedLoopId(null);
-    setIsPlaying(false);
-
-    if (shouldResumePlayback) {
-      await playbackEngine.play(nextLoop);
-      setIsPlaying(true);
-    }
+  const handleUpdateLayers = async (layers: LayerToggles) => {
+    setAudibleLayers(layers);
+    if (playbackModeRef.current === "studio") await playStudio(currentLoop, layers);
   };
 
-  const handlePlay = async () => {
-    if (!currentLoop) {
-      return;
-    }
-
-    clearPlaybackTimeout();
-    await playbackEngine.play(currentLoop);
-    setIsPlaying(true);
-  };
-
-  const handleStop = () => {
-    clearPlaybackTimeout();
-    playbackEngine.stop();
-    setIsPlaying(false);
-  };
+  const handlePlay = () => playStudio(currentLoop);
+  const handleStop = stopPlayback;
 
   const handlePlayArrangement = async () => {
-    if (savedLoops.length === 0) {
-      return;
-    }
-
-    clearPlaybackTimeout();
-    setIsPlaying(false);
-    await playbackEngine.playArrangement(savedLoops);
+    if (savedLoops.length === 0) return;
+    await startPlayback("arrangement", () => playbackEngine.playArrangement(savedLoops),
+      savedLoops.reduce((sum, item) => sum + getLoopDurationSeconds(item.loop), 0));
   };
 
   const handlePreviewSavedLoop = async (savedLoop: SavedLoop) => {
@@ -626,7 +494,7 @@ export default function App() {
     setWavExportStatus("Exporting WAV...");
 
     try {
-      const renderedBuffer = await renderCurrentLoopToAudioBuffer(currentLoop, volume);
+      const renderedBuffer = await renderCurrentLoopToAudioBuffer(currentLoop);
       const wavBlob = audioBufferToWavBlob(renderedBuffer);
 
       downloadBlob(wavBlob, createLoopWavFilename(currentLoop));
@@ -672,10 +540,7 @@ export default function App() {
     }
 
     const nextSavedLoop = appendLoopToArrangement(loopNameDialog.loop, name);
-    setSavedEditableLoop(cloneEditableLoop(editableLoop));
-    setUndoStack([]);
-    setRedoStack([]);
-    setEditingSavedLoopId(nextSavedLoop.id);
+    dispatchLoop({ type: "save", editingSavedLoopId: nextSavedLoop.id, loop: loopNameDialog.loop });
     closeLoopNameDialog();
   };
 
@@ -710,14 +575,12 @@ export default function App() {
 
   const handleRemoveSavedLoop = (id: string) => {
     setSavedLoops((current) => current.filter((savedLoop) => savedLoop.id !== id));
-
-    if (editingSavedLoopId === id) {
-      setEditingSavedLoopId(null);
-    }
+    dispatchLoop({ type: "detach", savedLoopId: id });
   };
 
   const handleClearSavedLoops = () => {
     setSavedLoops([]);
+    dispatchLoop({ type: "detach" });
   };
 
   const handleSaveArrangement = () => {
@@ -770,26 +633,22 @@ export default function App() {
   };
 
   const handleStorageChanged = () => {
-    setStoredArrangements(loadStoredArrangements());
+    stopPlayback();
+    const library = loadLibraryState();
+    setStoredArrangements(library.arrangements);
+    setLibraryError(library.error);
     const studioDraft = loadStudioDraftState();
     setSettings(studioDraft.settings);
-    setEditableLoop(studioDraft.editableLoop);
-    setSavedEditableLoop(studioDraft.savedEditableLoop);
-    setUndoStack([]);
-    setRedoStack([]);
+    dispatchLoop({ type: "restore", loop: studioDraft.loop, savedLoop: studioDraft.savedLoop, editingSavedLoopId: studioDraft.editingSavedLoopId });
+    setDraftError(studioDraft.error);
+    setAudibleLayers(studioDraft.audibleLayers);
     setSavedLoops(studioDraft.savedLoops);
     setArrangementName(studioDraft.arrangementName);
     setArrangementUrl(studioDraft.arrangementUrl);
-    setEditingArrangementId(typeof studioDraft.editingArrangementId === "string" ? studioDraft.editingArrangementId : null);
-    setEditingSavedLoopId(typeof studioDraft.editingSavedLoopId === "string" ? studioDraft.editingSavedLoopId : null);
-
-    if (typeof window !== "undefined") {
-      const storedVolume = Number(window.localStorage.getItem(APP_STORAGE_KEYS.volume));
-      setVolume(Number.isFinite(storedVolume) && storedVolume >= 0 && storedVolume <= 1 ? storedVolume : 0.3);
-
-      const storedTheme = window.localStorage.getItem(APP_STORAGE_KEYS.theme);
-      setTheme(storedTheme === "light" || storedTheme === "dark" || storedTheme === "system" ? storedTheme : "dark");
-    }
+    setEditingArrangementId(studioDraft.editingArrangementId);
+    setVolume(readStoredVolume());
+    const storedTheme = window.localStorage.getItem(APP_STORAGE_KEYS.theme);
+    setTheme(storedTheme === "light" || storedTheme === "dark" || storedTheme === "system" ? storedTheme : "dark");
   };
 
   const handleExportArrangement = async (arrangement: StoredArrangement, format: ExportFormat) => {
@@ -805,7 +664,7 @@ export default function App() {
       return;
     }
 
-    const renderedBuffer = await renderArrangementToAudioBuffer(loops, volume);
+    const renderedBuffer = await renderArrangementToAudioBuffer(loops);
     const wavBlob = audioBufferToWavBlob(renderedBuffer);
 
     downloadBlob(wavBlob, createArrangementWavFilename(arrangement.name, loops));
@@ -823,108 +682,61 @@ export default function App() {
     setArrangementName(arrangement.name);
     setArrangementUrl(arrangement.url);
     setEditingArrangementId(arrangement.id);
-    setEditingSavedLoopId(null);
+    dispatchLoop({ type: "detach" });
     setActiveView("studio");
   };
 
   const handleEditSavedLoop = (savedLoop: SavedLoop) => {
-    const nextEditableLoop = createEditableLoopFromGeneratedLoop(savedLoop.loop);
-    setEditableLoop(nextEditableLoop);
-    setSavedEditableLoop(cloneEditableLoop(nextEditableLoop));
-    setUndoStack([]);
-    setRedoStack([]);
-    setEditingSavedLoopId(savedLoop.id);
+    stopPlayback();
+    const loop = cloneGeneratedLoop(savedLoop.loop);
+    dispatchLoop({ type: "open", loop, editingSavedLoopId: savedLoop.id });
+    setSettings(loop.settings);
+    setAudibleLayers(audibleLayersForLoop(loop));
     setActiveView("studio");
   };
 
-  const handleCurrentLoopUndo = () => {
-    setUndoStack((currentUndo) => {
-      const previous = currentUndo[currentUndo.length - 1];
-
-      if (!previous) {
-        return currentUndo;
-      }
-
-      setRedoStack((currentRedo) => [cloneEditableLoop(editableLoop), ...currentRedo]);
-      setEditableLoop(cloneEditableLoop(previous));
-      return currentUndo.slice(0, -1);
-    });
-  };
-
-  const handleCurrentLoopRedo = () => {
-    setRedoStack((currentRedo) => {
-      const [next, ...rest] = currentRedo;
-
-      if (!next) {
-        return currentRedo;
-      }
-
-      setUndoStack((currentUndo) => [...currentUndo, cloneEditableLoop(editableLoop)]);
-      setEditableLoop(cloneEditableLoop(next));
-      return rest;
-    });
-  };
-
-  const handleCurrentLoopReset = () => {
-    if (editableLoopsEqual(editableLoop, savedEditableLoop)) {
-      return;
+  const handleHistoryChange = (type: "undo" | "redo" | "reset") => {
+    const next = loopHistoryReducer(history, { type });
+    if (next === history) return;
+    dispatchLoop({ type });
+    if (next.contextId !== history.contextId) {
+      setSettings(next.loop.settings);
+      setAudibleLayers(audibleLayersForLoop(next.loop));
     }
-
-    setEditableLoop(cloneEditableLoop(savedEditableLoop));
-    setUndoStack([]);
-    setRedoStack([]);
+    if (playbackModeRef.current === "studio") stopPlayback();
   };
 
-  const handleCurrentLoopTranspose = async (semitones: number) => {
-    const nextEditableLoop = transposeEditableLoop(editableLoop, semitones);
-    const nextGeneratedLoop = createGeneratedLoopFromEditableLoop(nextEditableLoop, settings.tempo);
+  const handleCurrentLoopUndo = () => handleHistoryChange("undo");
+  const handleCurrentLoopRedo = () => handleHistoryChange("redo");
+  const handleCurrentLoopReset = () => handleHistoryChange("reset");
 
-    applyEditableLoopChange(nextEditableLoop);
-
-    if (!isPlaying) {
-      return;
+  const changeCurrentLoop = async (loop: GeneratedLoop) => {
+    if (loopsEqual(currentLoop, loop)) return;
+    const previousContent = audibleLayersForLoop(currentLoop);
+    const nextContent = audibleLayersForLoop(loop);
+    const layers = { ...audibleLayers };
+    for (const layer of Object.keys(layers) as LayerName[]) {
+      if (!previousContent[layer] && nextContent[layer]) layers[layer] = true;
     }
-
-    clearPlaybackTimeout();
-    await playbackEngine.play(nextGeneratedLoop);
-    setIsPlaying(true);
+    setAudibleLayers(layers);
+    dispatchLoop({ type: "edit", loop });
+    if (playbackModeRef.current === "studio") await playStudio(loop, layers);
   };
+
+  const handleCurrentLoopTranspose = (semitones: number) => changeCurrentLoop(transposeGeneratedLoop(currentLoop, semitones));
 
   const handleCurrentLoopSave = () => {
-    setSavedEditableLoop(cloneEditableLoop(editableLoop));
-    setUndoStack([]);
-    setRedoStack([]);
-
-    if (!currentLoop || !editingSavedLoopId) {
-      return;
-    }
-
-    setSavedLoops((current) =>
-      current.map((savedLoop) =>
-        savedLoop.id === editingSavedLoopId
-          ? {
-              ...savedLoop,
-              seconds: getLoopSeconds(currentLoop),
-              loop: cloneGeneratedLoop(currentLoop),
-            }
-          : savedLoop,
-      ),
-    );
+    dispatchLoop({ type: "save" });
+    if (!editingSavedLoopId) return;
+    setSavedLoops((current) => current.map((savedLoop) => savedLoop.id === editingSavedLoopId ? {
+      ...savedLoop,
+      seconds: getLoopSeconds(currentLoop),
+      loop: cloneGeneratedLoop(currentLoop),
+    } : savedLoop));
   };
 
-  const handleCurrentLoopChange = async (nextLoop: EditableLoop) => {
-    applyEditableLoopChange(nextLoop);
-
-    if (!isPlaying) {
-      return;
-    }
-
-    const nextGeneratedLoop = createGeneratedLoopFromEditableLoop(nextLoop, settings.tempo);
-
-    clearPlaybackTimeout();
-    await playbackEngine.play(nextGeneratedLoop);
-    setIsPlaying(true);
-  };
+  const handleCurrentLoopChange = (nextLoop: EditableLoop) =>
+    changeCurrentLoop(applyEditableLoopChanges(currentLoop, nextLoop));
 
   const handleDeleteArrangement = (arrangement: StoredArrangement) => {
     setStoredArrangements((current) => current.filter((item) => item.id !== arrangement.id));
@@ -934,6 +746,7 @@ export default function App() {
       setArrangementName("");
       setArrangementUrl("");
       setSavedLoops([]);
+      dispatchLoop({ type: "detach" });
     }
   };
 
@@ -941,13 +754,18 @@ export default function App() {
     <>
       <AppShell
         topBar={
-          <TopBar
-            status={topBarStatus}
-            volume={volume}
-            activeView={activeView}
-            onVolumeChange={setVolume}
-            onViewChange={setActiveView}
-          />
+          <>
+            <TopBar
+              status={topBarStatus}
+              volume={volume}
+              activeView={activeView}
+              onVolumeChange={setVolume}
+              onViewChange={setActiveView}
+            />
+            {[draftError, libraryError, playbackError, preferenceError].filter(Boolean).map((error) => (
+              <p key={error} role="alert" className="mx-auto my-2 w-[90%] text-sm text-[hsl(var(--destructive))]">{error}</p>
+            ))}
+          </>
         }
         content={
           activeView === "library" ? (
@@ -970,7 +788,8 @@ export default function App() {
           activeView === "studio" ? (
             <LeftSidebar
               settings={settings}
-              loop={savedCurrentLoop}
+              loop={currentLoop}
+              audibleLayers={audibleLayers}
               keyOptions={KEY_OPTIONS}
               scaleOptions={SCALE_OPTIONS}
               moodOptions={MOOD_OPTIONS}
@@ -980,6 +799,7 @@ export default function App() {
               isPlaying={isPlaying}
               autoplay={autoplay}
               onUpdateSetting={updateSettings}
+              onUpdateCurrentTempo={(tempo) => void changeCurrentLoop({ ...currentLoop, settings: { ...currentLoop.settings, tempo } })}
               onUpdateLayers={handleUpdateLayers}
               onRerollLayer={handleRerollLayer}
               onAutoplayChange={setAutoplay}
@@ -1009,7 +829,7 @@ export default function App() {
               onAdd={handleAddLoop}
               canUndo={undoStack.length > 0}
               canRedo={redoStack.length > 0}
-              hasUnsavedChanges={!editableLoopsEqual(editableLoop, savedEditableLoop)}
+              hasUnsavedChanges={!loopsEqual(currentLoop, savedCurrentLoop)}
             />
           ) : null
         }

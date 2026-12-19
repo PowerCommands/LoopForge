@@ -1,83 +1,30 @@
-import { Midi } from "@tonejs/midi";
-import { Note } from "tonal";
-import type { DrumEvent, GeneratedLoop, SavedLoop, TimedNote } from "../music/types";
+﻿import { Midi } from "@tonejs/midi";
+import type { GeneratedLoop, LayerName, SavedLoop } from "../music/types";
+import { getPerformanceEvents, type PerformanceEvent } from "../music/performance";
 
-type LayerName = "chords" | "melody" | "bass" | "drums";
+// Well within Standard MIDI's 15-bit PPQ limit, with resolution for triplets
+// and sub-millisecond offsets across the supported tempo range.
+export const MIDI_TICKS_PER_BEAT = 9600;
+const MIDI_CHANNELS: Record<LayerName, number> = {
+  chords: 0,
+  melody: 1,
+  bass: 2,
+  drums: 9,
+};
 
-const DRUM_MIDI_MAP = {
-  kick: 36,
-  snare: 38,
-  hihat: 42,
-} as const;
-
-interface MidiTrackMap {
-  chords?: ReturnType<Midi["addTrack"]>;
-  melody?: ReturnType<Midi["addTrack"]>;
-  bass?: ReturnType<Midi["addTrack"]>;
-  drums?: ReturnType<Midi["addTrack"]>;
+interface VoiceTrack {
+  track: ReturnType<Midi["addTrack"]>;
+  pitchEnds: Map<number, number>;
 }
 
-function clampVelocity(value: number): number {
-  return Math.min(0.95, Math.max(0.35, value));
+function toTicks(beats: number): number {
+  return Math.round(beats * MIDI_TICKS_PER_BEAT);
 }
 
-function moodVelocityOffset(loop: GeneratedLoop): number {
-  switch (loop.settings.mood) {
-    case "Sparse":
-      return -0.08;
-    case "Calm":
-      return -0.06;
-    case "Dark":
-      return -0.03;
-    case "Bright":
-      return 0.03;
-    case "Intense":
-      return 0.06;
-    case "Balanced":
-    default:
-      return 0;
-  }
-}
-
-function toTicks(beats: number, ppq: number): number {
-  return Math.round(beats * ppq);
-}
-
-function addNotes(
-  track: ReturnType<Midi["addTrack"]>,
-  notes: TimedNote[],
-  ppq: number,
-  velocityForNote: (note: TimedNote, index: number) => number,
-): void {
-  notes.forEach((note, index) => {
-    const midiValue = Note.midi(note.note);
-
-    if (midiValue === null) {
-      return;
-    }
-
-    track.addNote({
-      midi: midiValue,
-      ticks: toTicks(note.time, ppq),
-      durationTicks: toTicks(note.duration, ppq),
-      velocity: clampVelocity(velocityForNote(note, index)),
-    });
-  });
-}
-
-function addDrumNotes(
-  track: ReturnType<Midi["addTrack"]>,
-  drums: DrumEvent[],
-  ppq: number,
-): void {
-  drums.forEach((event, index) => {
-    track.addNote({
-      midi: DRUM_MIDI_MAP[event.instrument],
-      ticks: toTicks(event.time, ppq),
-      durationTicks: Math.max(1, toTicks(event.duration, ppq)),
-      velocity: clampVelocity(event.velocity + (index % 4 === 0 ? 0.02 : 0)),
-    });
-  });
+function createMidi(): Midi {
+  const midi = new Midi();
+  midi.header.fromJSON({ ...midi.header.toJSON(), ppq: MIDI_TICKS_PER_BEAT });
+  return midi;
 }
 
 function createExportFilename(loop: GeneratedLoop): string {
@@ -109,90 +56,44 @@ function sanitizeMidiFilename(filename: string): string {
   return `${safeName.length > 0 ? safeName : "loop-forge-arrangement"}.mid`;
 }
 
-function getOrCreateTrack(midi: Midi, tracks: MidiTrackMap, layer: LayerName) {
-  if (!tracks[layer]) {
-    const track = midi.addTrack();
-    track.name = layer.charAt(0).toUpperCase() + layer.slice(1);
-    if (layer === "drums") {
-      track.channel = 9;
-    }
-    tracks[layer] = track;
-  }
 
-  return tracks[layer]!;
-}
+function writePerformanceEvents(midi: Midi, events: PerformanceEvent[]): void {
+  const spareChannels = [3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15];
 
-function appendLoopToTracks(
-  midi: Midi,
-  tracks: MidiTrackMap,
-  loop: GeneratedLoop,
-  startBeat: number,
-): void {
-  const ppq = midi.header.ppq;
-  const velocityOffset = moodVelocityOffset(loop);
+  for (const layer of ["chords", "melody", "bass", "drums"] as const) {
+    const voices: VoiceTrack[] = [];
+    // Keep distinct pitched layers on distinct channels. Identical-pitch
+    // overlaps need independent tracks to avoid ambiguous note-off pairing.
+    const layerEvents = events.filter((event) => event.layer === layer && event.velocity > 0)
+      .sort((left, right) => left.time - right.time);
 
-  if (loop.chords.length > 0) {
-    const chordsTrack = getOrCreateTrack(midi, tracks, "chords");
-    loop.chords.forEach((chord, chordIndex) => {
-      const chordVelocity = clampVelocity(0.62 + velocityOffset + (chordIndex % 2 === 0 ? 0.03 : -0.02));
-      const chordDuration = Math.max(1, chord.duration - 0.25);
+    for (const event of layerEvents) {
+      const ticks = toTicks(event.time);
+      const durationTicks = Math.max(1, toTicks(event.time + event.duration) - ticks);
+      let voice = voices.find((candidate) => (candidate.pitchEnds.get(event.pitch) ?? 0) <= ticks);
 
-      chord.notes.forEach((noteName) => {
-        const midiValue = Note.midi(noteName);
+      if (!voice) {
+        const track = midi.addTrack();
+        const name = layer.charAt(0).toUpperCase() + layer.slice(1);
+        track.name = voices.length > 0 ? `${name} voice ${voices.length + 1}` : name;
+        // General MIDI drum voices must remain on channel 10. When spare
+        // channels run out, separate tracks still retain the original gates.
+        track.channel = voices.length === 0 || layer === "drums"
+          ? MIDI_CHANNELS[layer]
+          : spareChannels.shift() ?? MIDI_CHANNELS[layer];
+        voice = { track, pitchEnds: new Map() };
+        voices.push(voice);
+      }
 
-        if (midiValue === null) {
-          return;
-        }
-
-        chordsTrack.addNote({
-          midi: midiValue,
-          ticks: toTicks(startBeat + chord.time, ppq),
-          durationTicks: toTicks(chordDuration, ppq),
-          velocity: chordVelocity,
-        });
+      voice.track.addNote({
+        midi: event.pitch,
+        ticks,
+        durationTicks,
+        // MIDI note-on with velocity zero is interpreted as note-off.
+        velocity: Math.max(1 / 127, event.velocity),
       });
-    });
-  }
-
-  if (loop.melody.length > 0) {
-    const melodyTrack = getOrCreateTrack(midi, tracks, "melody");
-    addNotes(
-      melodyTrack,
-      loop.melody.map((note) => ({ ...note, time: note.time + startBeat })),
-      ppq,
-      (note, index) => {
-        const beatInBar = note.time % 4;
-        const beatAccent = beatInBar === 0 || beatInBar === 2 ? 0.04 : -0.02;
-        const phraseMotion = index % 4 === 0 ? 0.02 : 0;
-
-        return note.velocity + velocityOffset + beatAccent + phraseMotion;
-      },
-    );
-  }
-
-  if (loop.bass.length > 0) {
-    const bassTrack = getOrCreateTrack(midi, tracks, "bass");
-    addNotes(
-      bassTrack,
-      loop.bass.map((note) => ({ ...note, time: note.time + startBeat })),
-      ppq,
-      (note, index) => {
-        const firstHitInBar = note.time % 4 === 0;
-        const accent = firstHitInBar ? 0.03 : -0.03;
-        const cycleVariation = index % 4 === 2 ? 0.02 : 0;
-
-        return note.velocity + velocityOffset + accent + cycleVariation;
-      },
-    );
-  }
-
-  if (loop.drums.length > 0) {
-    const drumsTrack = getOrCreateTrack(midi, tracks, "drums");
-    addDrumNotes(
-      drumsTrack,
-      loop.drums.map((event) => ({ ...event, time: event.time + startBeat })),
-      ppq,
-    );
+      voice.pitchEnds.set(event.pitch, ticks + durationTicks);
+    }
   }
 }
 
@@ -210,53 +111,49 @@ function downloadMidiFile(midi: Midi, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-function createArrangementMidi(savedLoops: SavedLoop[]): Midi {
-  const midi = new Midi();
-  const ppq = midi.header.ppq;
-  const tracks: MidiTrackMap = {};
+
+export function createArrangementMidi(savedLoops: SavedLoop[]): Midi {
+  const midi = createMidi();
+  const events: PerformanceEvent[] = [];
   let startBeat = 0;
 
-  midi.header.tempos = [
-    {
-      ticks: 0,
-      bpm: savedLoops[0].loop.settings.tempo,
-    },
-  ];
-  midi.header.timeSignatures.push({
-    measures: 0,
-    ticks: 0,
-    timeSignature: [4, 4],
-  });
-
   savedLoops.forEach((savedLoop, index) => {
-    if (index > 0 && savedLoops[index - 1].loop.settings.tempo !== savedLoop.loop.settings.tempo) {
-      midi.header.tempos.push({
-        ticks: toTicks(startBeat, ppq),
-        bpm: savedLoop.loop.settings.tempo,
-      });
+    const loop = savedLoop.loop;
+    const ticks = toTicks(startBeat);
+    const previousLoop = savedLoops[index - 1]?.loop;
+
+    if (!previousLoop || previousLoop.settings.tempo !== loop.settings.tempo) {
+      midi.header.tempos.push({ ticks, bpm: loop.settings.tempo });
     }
 
-    appendLoopToTracks(midi, tracks, savedLoop.loop, startBeat);
-    startBeat += savedLoop.loop.totalBeats;
+    if (!previousLoop || previousLoop.timeSignature.join("/") !== loop.timeSignature.join("/")) {
+      midi.header.timeSignatures.push({ ticks, timeSignature: [...loop.timeSignature] });
+    }
+
+    events.push(...getPerformanceEvents(loop, startBeat));
+    startBeat += loop.totalBeats;
   });
 
+  writePerformanceEvents(midi, events);
+  // Preserve the intended end of the last phrase, including trailing silence.
+  midi.header.meta.push({ type: "marker", text: "LoopForge end", ticks: toTicks(startBeat) });
   midi.header.update();
 
   return midi;
 }
 
-export function exportLoopToMidi(loop: GeneratedLoop): void {
-  const midi = new Midi();
+export function createLoopMidi(loop: GeneratedLoop): Midi {
+  const midi = createMidi();
   midi.header.setTempo(loop.settings.tempo);
-  midi.header.timeSignatures.push({
-    measures: 0,
-    ticks: 0,
-    timeSignature: [4, 4],
-  });
-
-  appendLoopToTracks(midi, {}, loop, 0);
+  midi.header.timeSignatures.push({ ticks: 0, timeSignature: [...loop.timeSignature] });
+  writePerformanceEvents(midi, getPerformanceEvents(loop));
+  midi.header.meta.push({ type: "marker", text: "LoopForge end", ticks: toTicks(loop.totalBeats) });
   midi.header.update();
-  downloadMidiFile(midi, createExportFilename(loop));
+  return midi;
+}
+
+export function exportLoopToMidi(loop: GeneratedLoop): void {
+  downloadMidiFile(createLoopMidi(loop), createExportFilename(loop));
 }
 
 export function exportArrangementToMidi(savedLoops: SavedLoop[]): void {

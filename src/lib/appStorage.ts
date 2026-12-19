@@ -1,11 +1,75 @@
-export const APP_STORAGE_KEYS = {
-  arrangements: "loop-forge-arrangement-library",
-  studioDraft: "loop-forge-studio-draft",
-  volume: "loop-forge-volume",
-  theme: "loop-forge-theme",
-  dropboxAuth: "loop-forge-sync-dropbox-auth",
-  syncMetadata: "loop-forge-sync-metadata",
-} as const;
+import { normalizeGeneratedLoop, normalizeSavedLoop } from "../music/arrangement";
+import { parseStoredArrangements } from "../music/arrangementLibrary";
+import { requireArray, requireId, requireRecord, requireString, requireUniqueIds } from "../music/documentValidation";
+import { parseLayerToggles, parseLoopSettings } from "../music/musicalDocument";
+import type { GeneratedLoop, LayerToggles, LoopSettings, SavedLoop } from "../music/types";
+import { APP_STORAGE_KEYS } from "./storageKeys";
+
+export { APP_STORAGE_KEYS } from "./storageKeys";
+
+export interface StudioDraftPayload {
+  schemaVersion?: 2;
+  settings: LoopSettings;
+  loop?: GeneratedLoop;
+  savedLoop?: GeneratedLoop;
+  savedLoops: SavedLoop[];
+  arrangementName: string;
+  arrangementUrl: string;
+  editingArrangementId: string | null;
+  editingSavedLoopId: string | null;
+  audibleLayers?: LayerToggles;
+}
+
+export function parseStudioDraft(value: unknown): StudioDraftPayload {
+  const record = requireRecord(value, "Studio draft");
+  if (record.schemaVersion !== undefined && record.schemaVersion !== 1 && record.schemaVersion !== 2) {
+    throw new Error("Unsupported studio draft version.");
+  }
+  if (record.settings === undefined && record.loop === undefined && record.savedLoop === undefined && record.savedLoops === undefined) {
+    throw new Error("Studio draft is missing its musical content and settings.");
+  }
+  const loop = record.loop === undefined ? undefined : normalizeGeneratedLoop(record.loop);
+  const savedLoop = record.savedLoop === undefined ? undefined : normalizeGeneratedLoop(record.savedLoop);
+  const savedLoops = record.savedLoops === undefined ? [] : requireArray(record.savedLoops, "Studio saved loops").map(normalizeSavedLoop);
+  requireUniqueIds(savedLoops, "Studio arrangement");
+  return {
+    schemaVersion: 2,
+    settings: parseLoopSettings(
+      record.settings === undefined && record.schemaVersion !== 2 ? loop?.settings ?? savedLoop?.settings : record.settings,
+      undefined,
+      record.schemaVersion === 2,
+    ),
+    ...(loop && { loop }),
+    ...(savedLoop && { savedLoop }),
+    savedLoops,
+    arrangementName: requireString(record.arrangementName ?? "", "Studio arrangement name"),
+    arrangementUrl: requireString(record.arrangementUrl ?? "", "Studio arrangement URL"),
+    editingArrangementId: record.editingArrangementId == null ? null : requireId(record.editingArrangementId, "Edited arrangement identifier"),
+    editingSavedLoopId: record.editingSavedLoopId == null ? null : requireId(record.editingSavedLoopId, "Edited loop identifier"),
+    ...(record.audibleLayers !== undefined && { audibleLayers: parseLayerToggles(record.audibleLayers) }),
+  };
+}
+
+export function loadStudioDraft(storage: Storage = window.localStorage): StudioDraftPayload | null {
+  const raw = storage.getItem(APP_STORAGE_KEYS.studioDraft);
+  return raw === null ? null : parseStudioDraft(JSON.parse(raw));
+}
+
+export function saveStudioDraft(payload: StudioDraftPayload, storage: Storage = window.localStorage): void {
+  // An invalid draft must remain available to export or repair. An automatic
+  // fallback loop must never overwrite that draft.
+  loadStudioDraft(storage);
+  storage.setItem(APP_STORAGE_KEYS.studioDraft, JSON.stringify(parseStudioDraft(payload)));
+}
+
+function parseVolume(raw: string | null): number | undefined {
+  const value = raw === null || raw.trim() === "" ? NaN : Number(raw);
+  return Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined;
+}
+
+export function readStoredVolume(storage: Storage = window.localStorage): number {
+  return parseVolume(storage.getItem(APP_STORAGE_KEYS.volume)) ?? 0.3;
+}
 
 export interface ManagedStorageFileDescriptor {
   key: string;
@@ -87,7 +151,7 @@ export function getBrowserStorageUsageBytes(storage: Storage = window.localStora
 
 export function createAppBackupPayload(storage: Storage = window.localStorage): AppBackupPayload {
   return {
-    version: "1.0.0",
+    version: "2.0.0",
     exportedAt: new Date().toISOString(),
     files: getManagedStorageFileDescriptors()
       .map((file) => ({
@@ -103,37 +167,100 @@ export function serializeAppBackup(payload: AppBackupPayload): string {
 }
 
 export function parseAppBackup(json: string): AppBackupPayload {
-  const parsed = JSON.parse(json) as Partial<AppBackupPayload>;
+  return validateAppBackup(JSON.parse(json));
+}
 
-  if (!Array.isArray(parsed.files)) {
-    throw new Error("Backup file is missing the files collection.");
+function validateAppBackup(value: unknown): AppBackupPayload {
+  const record = requireRecord(value, "Backup");
+  const version = requireString(record.version, "Backup version");
+  if (version !== "1.0.0" && version !== "2.0.0") {
+    throw new Error("Unsupported backup version.");
   }
-
+  const exportedAt = requireString(record.exportedAt, "Backup timestamp");
+  if (!Number.isFinite(Date.parse(exportedAt))) {
+    throw new Error("Backup timestamp is invalid.");
+  }
+  const files = requireArray(record.files, "Backup files").map((value) => {
+    const file = requireRecord(value, "Backup file");
+    const key = requireString(file.key, "Backup file key");
+    const raw = requireString(file.value, "Backup file contents");
+    switch (key) {
+      case APP_STORAGE_KEYS.arrangements:
+        parseStoredArrangements(JSON.parse(raw));
+        break;
+      case APP_STORAGE_KEYS.studioDraft:
+        parseStudioDraft(JSON.parse(raw));
+        break;
+      case APP_STORAGE_KEYS.volume:
+        if (parseVolume(raw) === undefined) {
+          throw new Error("Backup contains an invalid volume setting.");
+        }
+        break;
+      case APP_STORAGE_KEYS.theme:
+        if (raw !== "light" && raw !== "dark" && raw !== "system") {
+          throw new Error("Backup contains an invalid theme setting.");
+        }
+        break;
+      default:
+        throw new Error("Backup contains an unsupported storage key.");
+    }
+    return { key, value: raw };
+  });
+  requireUniqueIds(files.map(({ key }) => ({ id: key })), "Backup");
   return {
-    version: typeof parsed.version === "string" ? parsed.version : "1.0.0",
-    exportedAt: typeof parsed.exportedAt === "string" ? parsed.exportedAt : new Date().toISOString(),
-    files: parsed.files.flatMap((file) => {
-      if (!file || typeof file.key !== "string" || typeof file.value !== "string") {
-        return [];
-      }
-
-      return [file];
-    }),
+    version,
+    exportedAt,
+    files,
   };
 }
 
+export class BackupRestoreError extends Error {
+  readonly recoveryBackup: AppBackupPayload;
+
+  constructor(message: string, recoveryBackup: AppBackupPayload) {
+    super(message);
+    this.name = "BackupRestoreError";
+    this.recoveryBackup = recoveryBackup;
+  }
+}
+
 export function restoreAppBackup(payload: AppBackupPayload, storage: Storage = window.localStorage): void {
-  const allowedKeys = new Set(MANAGED_STORAGE_FILES.map((file) => file.key));
-
-  MANAGED_STORAGE_FILES.forEach((file) => {
-    storage.removeItem(file.key);
-  });
-
-  payload.files.forEach((file) => {
-    if (allowedKeys.has(file.key)) {
-      storage.setItem(file.key, file.value);
+  const backup = validateAppBackup(payload);
+  const previous = createAppBackupPayload(storage);
+  const incoming = new Map(backup.files.map(({ key, value }) => [key, value]));
+  const touched = new Set<string>();
+  try {
+    // Validate every incoming document first. Removing obsolete keys before
+    // writing replacements reduces temporary storage usage.
+    for (const { key } of MANAGED_STORAGE_FILES) {
+      if (!incoming.has(key)) {
+        touched.add(key);
+        storage.removeItem(key);
+      }
     }
-  });
+    for (const { key, value } of backup.files) {
+      touched.add(key);
+      storage.setItem(key, value);
+    }
+  } catch {
+    try {
+      // Remove only keys that may have changed, then restore their exact raw
+      // contents. This also frees space if a quota failure caused the restore.
+      const originalValues = new Map(previous.files.map(({ key, value }) => [key, value]));
+      const changed = [...touched].filter((key) => storage.getItem(key) !== (originalValues.get(key) ?? null));
+      for (const key of changed) {
+        storage.removeItem(key);
+      }
+      for (const { key, value } of previous.files) {
+        if (changed.includes(key)) {
+          storage.setItem(key, value);
+        }
+      }
+    } catch {
+      throw new BackupRestoreError("Backup restore and automatic recovery failed. Save the original data from the recovery backup.", previous);
+    }
+    throw new Error("Backup restore failed. Previous local data was restored.");
+  }
 }
 
 export function deleteManagedStorageFile(key: string, storage: Storage = window.localStorage): void {

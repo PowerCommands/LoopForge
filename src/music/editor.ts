@@ -1,13 +1,12 @@
-import { Note } from "tonal";
+﻿import { Note } from "tonal";
 import { KEY_OPTIONS } from "./constants";
-import type { ChordEvent, DrumEvent, GeneratedLoop, LoopSettings, NoteLayerName, TimedNote } from "./types";
+import type { ChordEvent, GeneratedLoop, NoteLayerName, TimedNote } from "./types";
 
 export const PIANO_ROLL_STEPS_PER_BEAT = 4;
-const DEFAULT_CHORD_VELOCITY = 0.55;
-const TRANSPOSE_LIMITS: Record<NoteLayerName, { min: number; max: number }> = {
-  chords: { min: 36, max: 84 },
-  melody: { min: 48, max: 96 },
-  bass: { min: 28, max: 72 },
+const DEFAULT_VELOCITY: Record<NoteLayerName, number> = {
+  chords: 0.55,
+  melody: 0.76,
+  bass: 0.84,
 };
 
 export interface EditableLoopNote {
@@ -18,202 +17,218 @@ export interface EditableLoopNote {
   durationSteps: number;
 }
 
+// The editor projects canonical performance notes into fractional grid coordinates.
 export interface EditableLoop {
   id: string;
-  settings: LoopSettings;
   totalBeats: number;
   totalSteps: number;
   notes: EditableLoopNote[];
-  drums: DrumEvent[];
 }
 
-export function cloneEditableLoop(loop: EditableLoop): EditableLoop {
-  return {
-    ...loop,
-    settings: {
-      ...loop.settings,
-      layers: { ...loop.settings.layers },
-      sequence: { ...loop.settings.sequence },
-    },
-    notes: loop.notes.map((note) => ({ ...note })),
-    drums: loop.drums.map((event) => ({ ...event })),
-  };
-}
-
-export function editableLoopsEqual(left: EditableLoop, right: EditableLoop): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
-}
-
-function createEditableNoteId(layer: NoteLayerName, seed: string): string {
-  return `${layer}-edit-${seed}`;
+function createEditableNoteId(layer: NoteLayerName): string {
+  const random = Array.from(crypto.getRandomValues(new Uint32Array(2)), (value) => value.toString(36)).join("-");
+  return `${layer}-edit-${Date.now()}-${random}`;
 }
 
 function getPitchName(midi: number): string {
-  return Note.fromMidi(midi) ?? `C4`;
+  return Note.fromMidi(midi);
 }
 
-function roundToStep(beats: number): number {
-  return Math.max(0, Math.round(beats * PIANO_ROLL_STEPS_PER_BEAT));
-}
-
-function transposeLoopKey(key: string, semitones: number): string {
-  const chroma = Note.chroma(key);
+function transposePitchClass(pitchClass: string, semitones: number): string {
+  const chroma = Note.chroma(pitchClass);
 
   if (chroma === null) {
-    return key;
+    return pitchClass;
   }
 
-  return KEY_OPTIONS[((chroma + semitones) % KEY_OPTIONS.length + KEY_OPTIONS.length) % KEY_OPTIONS.length] ?? key;
+  return KEY_OPTIONS[((chroma + semitones) % 12 + 12) % 12];
 }
 
-function noteToEditable(layer: NoteLayerName, note: TimedNote, index: number): EditableLoopNote {
-  const pitch = Note.midi(note.note) ?? 60;
-
+function noteToEditable(layer: NoteLayerName, note: TimedNote): EditableLoopNote {
   return {
-    id: createEditableNoteId(layer, `${index}-${roundToStep(note.time)}`),
+    id: note.id,
     layer,
-    pitch,
-    startStep: roundToStep(note.time),
-    durationSteps: Math.max(1, roundToStep(note.duration)),
+    pitch: note.pitch,
+    startStep: note.time * PIANO_ROLL_STEPS_PER_BEAT,
+    durationSteps: note.duration * PIANO_ROLL_STEPS_PER_BEAT,
   };
 }
 
-function chordToEditable(chord: ChordEvent, chordIndex: number): EditableLoopNote[] {
-  return chord.notes.flatMap((noteName, noteIndex) => {
-    const pitch = Note.midi(noteName);
+function editableToTimedNote(note: EditableLoopNote, original?: TimedNote): TimedNote {
+  const time = note.startStep / PIANO_ROLL_STEPS_PER_BEAT;
+  const duration = note.durationSteps / PIANO_ROLL_STEPS_PER_BEAT;
 
-    if (pitch === null) {
-      return [];
-    }
-
+  if (!original) {
     return {
-      id: createEditableNoteId("chords", `${chordIndex}-${noteIndex}-${roundToStep(chord.time)}`),
-      layer: "chords",
-      pitch,
-      startStep: roundToStep(chord.time),
-      durationSteps: Math.max(1, roundToStep(chord.duration)),
+      id: note.id,
+      pitch: note.pitch,
+      note: getPitchName(note.pitch),
+      time,
+      duration,
+      velocity: DEFAULT_VELOCITY[note.layer],
+      nominalTime: time,
+      grooveOffset: 0,
+      expressiveOffset: 0,
     };
-  });
-}
+  }
 
-function editableToTimedNote(note: EditableLoopNote): TimedNote {
+  if (note.pitch === original.pitch && time === original.time && duration === original.duration) {
+    return original;
+  }
+
   return {
-    note: getPitchName(note.pitch),
-    time: note.startStep / PIANO_ROLL_STEPS_PER_BEAT,
-    duration: note.durationSteps / PIANO_ROLL_STEPS_PER_BEAT,
-    velocity: note.layer === "bass" ? 0.84 : 0.76,
+    ...original,
+    pitch: note.pitch,
+    ...(note.pitch !== original.pitch ? { note: getPitchName(note.pitch) } : {}),
+    time,
+    duration,
+    // Grid movement adopts the new position. Pitch and gate edits retain timing detail.
+    ...(time !== original.time ? { nominalTime: time, grooveOffset: 0, expressiveOffset: 0 } : {}),
   };
-}
-
-function buildChordSymbol(noteNames: string[]): string {
-  const pitchClasses = noteNames
-    .map((note) => Note.pitchClass(note))
-    .filter((value): value is string => Boolean(value));
-
-  return pitchClasses.length > 0 ? pitchClasses.join("-") : "Edited";
-}
-
-function groupChordNotes(notes: EditableLoopNote[]): ChordEvent[] {
-  const grouped = new Map<string, EditableLoopNote[]>();
-
-  notes.forEach((note) => {
-    const key = `${note.startStep}:${note.durationSteps}`;
-    const current = grouped.get(key);
-
-    if (current) {
-      current.push(note);
-    } else {
-      grouped.set(key, [note]);
-    }
-  });
-
-  return [...grouped.entries()]
-    .sort(([left], [right]) => {
-      const [leftStart] = left.split(":").map(Number);
-      const [rightStart] = right.split(":").map(Number);
-
-      return leftStart - rightStart;
-    })
-    .map(([key, group], index) => {
-      const [startStep, durationSteps] = key.split(":").map(Number);
-      const sortedNotes = [...group].sort((left, right) => left.pitch - right.pitch);
-      const noteNames = sortedNotes.map((note) => getPitchName(note.pitch));
-      const root = noteNames[0] ?? "C3";
-
-      return {
-        symbol: buildChordSymbol(noteNames),
-        notes: noteNames,
-        root,
-        bar: Math.floor(startStep / (PIANO_ROLL_STEPS_PER_BEAT * 4)),
-        time: startStep / PIANO_ROLL_STEPS_PER_BEAT,
-        duration: durationSteps / PIANO_ROLL_STEPS_PER_BEAT,
-      };
-    });
 }
 
 export function createEditableLoopFromGeneratedLoop(loop: GeneratedLoop): EditableLoop {
   return {
     id: loop.id,
-    settings: loop.settings,
     totalBeats: loop.totalBeats,
     totalSteps: loop.totalBeats * PIANO_ROLL_STEPS_PER_BEAT,
     notes: [
-      ...loop.chords.flatMap((chord, index) => chordToEditable(chord, index)),
-      ...loop.melody.map((note, index) => noteToEditable("melody", note, index)),
-      ...loop.bass.map((note, index) => noteToEditable("bass", note, index)),
+      ...loop.chords.flatMap((chord) => chord.notes.map((note) => noteToEditable("chords", note))),
+      ...loop.melody.map((note) => noteToEditable("melody", note)),
+      ...loop.bass.map((note) => noteToEditable("bass", note)),
     ],
-    drums: loop.drums.map((event) => ({ ...event })),
   };
 }
 
-export function createGeneratedLoopFromEditableLoop(editableLoop: EditableLoop, tempoOverride?: number): GeneratedLoop {
-  const chordNotes = editableLoop.notes.filter((note) => note.layer === "chords");
-  const melody = editableLoop.notes
-    .filter((note) => note.layer === "melody")
-    .sort((left, right) => left.startStep - right.startStep || left.pitch - right.pitch)
-    .map((note) => ({
-      ...editableToTimedNote(note),
-      velocity: editableToTimedNote(note).velocity,
-    }));
-  const bass = editableLoop.notes
-    .filter((note) => note.layer === "bass")
-    .sort((left, right) => left.startStep - right.startStep || left.pitch - right.pitch)
-    .map((note) => ({
-      ...editableToTimedNote(note),
-      velocity: 0.84,
-    }));
+function applyNoteLayerChanges(original: TimedNote[], edited: EditableLoopNote[]): TimedNote[] {
+  const byId = new Map(edited.map((note) => [note.id, note]));
+  const retained = original.flatMap((note) => {
+    const replacement = byId.get(note.id);
+    byId.delete(note.id);
 
-  return {
-    id: editableLoop.id,
-    settings: {
-      ...editableLoop.settings,
-      tempo: tempoOverride ?? editableLoop.settings.tempo,
-    },
-    totalBeats: editableLoop.totalBeats,
-    chords: groupChordNotes(chordNotes),
-    melody,
-    bass,
-    drums: editableLoop.drums.map((event) => ({ ...event })),
-  };
+    return replacement ? [editableToTimedNote(replacement, note)] : [];
+  });
+
+  if (byId.size === 0 && retained.length === original.length && retained.every((note, index) => note === original[index])) {
+    return original;
+  }
+
+  return [...retained, ...Array.from(byId.values(), (note) => editableToTimedNote(note))];
+}
+
+function containsOnset(chord: ChordEvent, time: number): boolean {
+  return time >= chord.time && time < chord.time + chord.duration;
+}
+
+function applyChordChanges(loop: GeneratedLoop, edited: EditableLoopNote[]): ChordEvent[] {
+  const byId = new Map(edited.map((note) => [note.id, note]));
+  const moved: TimedNote[] = [];
+  const chords = loop.chords.map((chord) => {
+    const notes = chord.notes.flatMap((note) => {
+      const replacement = byId.get(note.id);
+      byId.delete(note.id);
+
+      if (!replacement) {
+        return [];
+      }
+
+      const changed = editableToTimedNote(replacement, note);
+      if (changed.time !== note.time && !containsOnset(chord, changed.time)) {
+        moved.push(changed);
+        return [];
+      }
+
+      return [changed];
+    });
+
+    return notes.length === chord.notes.length && notes.every((note, index) => note === chord.notes[index])
+      ? chord
+      : { ...chord, notes, edited: true };
+  });
+
+  const added = Array.from(byId.values(), (note) => editableToTimedNote(note));
+  for (const note of [...moved, ...added]) {
+    const targetIndex = chords.findIndex((chord) => containsOnset(chord, note.time));
+
+    if (targetIndex >= 0) {
+      const chord = chords[targetIndex];
+      chords[targetIndex] = { ...chord, notes: [...chord.notes, note], edited: true };
+      continue;
+    }
+
+    // Legacy loops may have no harmony for this position. The first intentionally
+    // inserted pitch supplies a provisional root, whose quality is unknown.
+    const beatsPerBar = loop.timeSignature[0] * 4 / loop.timeSignature[1];
+    const bar = Math.floor(note.time / beatsPerBar);
+    const time = Math.max(
+      bar * beatsPerBar,
+      ...chords.map((chord) => chord.time + chord.duration).filter((end) => end <= note.time),
+    );
+    const end = Math.min(
+      (bar + 1) * beatsPerBar,
+      loop.totalBeats,
+      ...chords.map((chord) => chord.time).filter((start) => start > note.time),
+    );
+    const root = Note.pitchClass(getPitchName(note.pitch));
+    const bassOctave = loop.settings.sequence.register === "high" ? 3 : 2;
+    const provisionalChord: ChordEvent = {
+      id: createEditableNoteId("chords"),
+      symbol: root,
+      root,
+      quality: "unknown",
+      tones: [root],
+      bassNote: (bassOctave + 1) * 12 + note.pitch % 12,
+      bar,
+      time,
+      duration: end - time,
+      notes: [note],
+      edited: true,
+    };
+    const nextIndex = chords.findIndex((chord) => chord.time > time);
+    chords.splice(nextIndex < 0 ? chords.length : nextIndex, 0, provisionalChord);
+  }
+
+  if (chords.length === loop.chords.length && chords.every((chord, index) => chord === loop.chords[index])) {
+    return loop.chords;
+  }
+
+  return chords;
+}
+
+// Opening the piano roll is a pure projection. Only changed view fields patch the
+// authoritative document; all harmonic metadata and unaffected events keep their identity.
+export function applyEditableLoopChanges(loop: GeneratedLoop, view: EditableLoop): GeneratedLoop {
+  if (view.id !== loop.id) {
+    return loop;
+  }
+
+  const chords = applyChordChanges(loop, view.notes.filter((note) => note.layer === "chords"));
+  const melody = applyNoteLayerChanges(loop.melody, view.notes.filter((note) => note.layer === "melody"));
+  const bass = applyNoteLayerChanges(loop.bass, view.notes.filter((note) => note.layer === "bass"));
+
+  if (chords === loop.chords && melody === loop.melody && bass === loop.bass) {
+    return loop;
+  }
+
+  return { ...loop, chords, melody, bass };
 }
 
 export function clampEditableNoteToLoop(note: EditableLoopNote, totalSteps: number): EditableLoopNote {
-  const safeDuration = Math.max(1, note.durationSteps);
-  const maxStartStep = Math.max(0, totalSteps - safeDuration);
-  const pitchLimits = TRANSPOSE_LIMITS[note.layer];
+  const durationSteps = Math.min(note.durationSteps > 0 ? note.durationSteps : 1, totalSteps);
+  const maxStartStep = Math.max(0, totalSteps - durationSteps);
 
   return {
     ...note,
-    pitch: Math.max(pitchLimits.min, Math.min(pitchLimits.max, note.pitch)),
+    pitch: Math.max(0, Math.min(127, Math.round(note.pitch))),
     startStep: Math.max(0, Math.min(maxStartStep, note.startStep)),
-    durationSteps: Math.min(Math.max(1, safeDuration), totalSteps),
+    durationSteps,
   };
 }
 
 export function createNewEditableNote(layer: NoteLayerName, pitch: number, startStep: number, totalSteps: number): EditableLoopNote {
   return clampEditableNoteToLoop(
     {
-      id: createEditableNoteId(layer, `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
+      id: createEditableNoteId(layer),
       layer,
       pitch,
       startStep,
@@ -223,27 +238,46 @@ export function createNewEditableNote(layer: NoteLayerName, pitch: number, start
   );
 }
 
-export function transposeEditableLoop(loop: EditableLoop, semitones: number): EditableLoop {
-  if (semitones === 0) {
-    return cloneEditableLoop(loop);
+export function transposeGeneratedLoop(loop: GeneratedLoop, semitones: number): GeneratedLoop {
+  if (!semitones) {
+    return loop;
   }
+
+  const pitches = [
+    ...loop.chords.flatMap((chord) => [chord.bassNote, ...chord.notes.map((note) => note.pitch)]),
+    ...loop.melody.map((note) => note.pitch),
+    ...loop.bass.map((note) => note.pitch),
+  ];
+
+  // A global transposition maintains intervals, even when approaching the MIDI limits.
+  if (!pitches.every((pitch) => pitch + semitones >= 0 && pitch + semitones <= 127)) {
+    return loop;
+  }
+
+  const transposeNote = (note: TimedNote): TimedNote => ({
+    ...note,
+    pitch: note.pitch + semitones,
+    note: getPitchName(note.pitch + semitones),
+  });
+  const chords = loop.chords.map((chord) => {
+    const root = transposePitchClass(chord.root, semitones);
+    const tones = chord.tones.map((tone) => transposePitchClass(tone, semitones));
+
+    return {
+      ...chord,
+      root,
+      tones,
+      bassNote: chord.bassNote + semitones,
+      symbol: chord.harmonicFunction ? `${chord.harmonicFunction} (${tones.join("-")})` : `${root} (${tones.join("-")})`,
+      notes: chord.notes.map(transposeNote),
+    };
+  });
 
   return {
     ...loop,
-    settings: {
-      ...loop.settings,
-      key: transposeLoopKey(loop.settings.key, semitones),
-    },
-    notes: loop.notes.map((note) =>
-      // Clamp each transposed note so global shifts stay usable at the edges of the piano roll.
-      clampEditableNoteToLoop(
-        {
-          ...note,
-          pitch: note.pitch + semitones,
-        },
-        loop.totalSteps,
-      ),
-    ),
-    drums: loop.drums.map((event) => ({ ...event })),
+    settings: { ...loop.settings, key: transposePitchClass(loop.settings.key, semitones) },
+    chords,
+    melody: loop.melody.map(transposeNote),
+    bass: loop.bass.map(transposeNote),
   };
 }

@@ -4,6 +4,16 @@ Development changes and their relevant verification are recorded here. See [proj
 
 ## Unreleased – LoopForge 2.0 development cycle
 
+### 2026-12-19 – Phase 01
+
+- Made the versioned musical document authoritative, with stable events, independent velocities and gates, precise beat positions and preserved harmonic intent.
+- Corrected chorus/bridge boundaries, bass overlaps, swing/triplets, holds and rests. Added independently seeded generation and layer rerolls.
+- Made audible layers non-destructive and kept future generation settings distinct from the current loop. Added undoable regeneration and explicit current-loop tempo changes, and fixed fresh-install volume.
+- Updated live scheduling, MIDI serialization, WAV event integration, legacy migration and validated backup restoration.
+- Added 30 passing musical and persistence regression tests, verified the production build on Node 22.24.0, and exercised creative workflows, storage and real audio output in Chrome.
+
+See [Phase 01 record](docs/phases/phase-01-musical-foundation.md) for verification and remaining listening/export limitations.
+
 ### 2026-12-19 – Phase 00
 
 - Established permanent development instructions and the product vision for musical idea development.

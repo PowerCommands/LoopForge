@@ -4,7 +4,7 @@ const HELP_SECTIONS = [
   {
     title: "Studio",
     body:
-      "Studio is where you generate one loop at a time. Use the left sidebar to choose key, scale, tempo, loop length, mood, active layers, and sequence settings before generating a new idea.",
+      "Choose key, scale, tempo, loop length, mood, generation layers and sequence settings for the next new idea. Current tempo changes the existing loop, and audible layers control monitoring independently. Reroll a layer to regenerate it in the current loop's musical context. Undo and redo also work after generation and rerolls.",
   },
   {
     title: "Piano Roll",

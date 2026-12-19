@@ -17,6 +17,7 @@ export function LayerToggleGroup({ value, onChange, onRerollLayer, canReroll }: 
           <label className="inline-flex items-center gap-2 rounded-md border border-border bg-white/70 px-3 py-2 text-sm font-medium text-foreground shadow-sm">
             <input
               type="checkbox"
+              aria-label={`Hear ${layer}`}
               className="h-4 w-4 accent-primary"
               checked={value[layer]}
               onChange={() =>

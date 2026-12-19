@@ -26,8 +26,8 @@ export interface LoopVisualizationModel {
 }
 
 const PITCH_PADDING = 2;
-const MIN_VISIBLE_PITCH = 36;
-const MAX_VISIBLE_PITCH = 84;
+const MIN_VISIBLE_PITCH = 0;
+const MAX_VISIBLE_PITCH = 127;
 
 function clampPitch(pitch: number) {
   return Math.min(MAX_VISIBLE_PITCH, Math.max(MIN_VISIBLE_PITCH, pitch));

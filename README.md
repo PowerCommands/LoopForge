@@ -29,12 +29,14 @@ npm ci
 npm run dev
 ```
 
-3. Build for production.
+3. Run musical regression tests and build for production.
 
 ```bash
+npm test
 npm run build
 ```
 
+Preview the verified static build locally with `npm run preview`.
 Loop Forge is a small React + TypeScript + Vite app that generates one short loop at a time, plays it with Tone.js, and exports the result as a MIDI file for use in a DAW.
 
 ## Docker
@@ -82,7 +84,7 @@ Loop Forge is built to help you sketch loops quickly, shape them into usable ide
 
 ### Studio
 
-Studio is where you generate one loop at a time. Use the left sidebar to choose key, scale, tempo, loop length, mood, active layers, and sequence settings before generating a new idea.
+Studio is where you generate one loop at a time. Use the left sidebar to choose key, scale, tempo, loop length, mood, generation layers and sequence settings for the next new idea. Current tempo changes the existing loop. Audible layers control monitoring. Reroll uses the current loop's musical context, and Undo can recover the previous idea after Generate or Reroll.
 
 ### Piano Roll
 

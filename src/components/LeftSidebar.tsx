@@ -23,6 +23,7 @@ interface SectionOption {
 
 interface LeftSidebarProps {
   settings: LoopSettings;
+  audibleLayers: LayerToggles;
   loop: GeneratedLoop | null;
   keyOptions: readonly string[];
   scaleOptions: readonly ScaleType[];
@@ -33,6 +34,7 @@ interface LeftSidebarProps {
   isPlaying: boolean;
   autoplay: boolean;
   onUpdateSetting: <K extends keyof LoopSettings>(key: K, value: LoopSettings[K]) => void;
+  onUpdateCurrentTempo: (tempo: number) => void;
   onUpdateLayers: (layers: LayerToggles) => void;
   onRerollLayer: (layer: LayerName) => void;
   onAutoplayChange: (autoplay: boolean) => void;
@@ -49,6 +51,7 @@ interface LeftSidebarProps {
 
 export function LeftSidebar({
   settings,
+  audibleLayers,
   loop,
   keyOptions,
   scaleOptions,
@@ -59,6 +62,7 @@ export function LeftSidebar({
   isPlaying,
   autoplay,
   onUpdateSetting,
+  onUpdateCurrentTempo,
   onUpdateLayers,
   onRerollLayer,
   onAutoplayChange,
@@ -307,16 +311,34 @@ export function LeftSidebar({
             <CardTitle>Layers</CardTitle>
           </CardHeader>
           <CardContent>
-            <ControlField label="Active Layers">
+            <ControlField label="Audible layers">
               <LayerToggleGroup
-                value={settings.layers}
+                value={audibleLayers}
                 onChange={onUpdateLayers}
                 onRerollLayer={onRerollLayer}
                 canReroll={hasCurrentLoop}
               />
             </ControlField>
             <div className="mt-4">
-              <LoopSummary loop={loop} compact />
+              <ControlField label="Layers for next Generate">
+                <div className="grid grid-cols-2 gap-2">
+                  {(Object.keys(settings.layers) as LayerName[]).map((layer) => (
+                    <label className="flex items-center gap-2 text-sm capitalize" key={layer}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Generate ${layer}`}
+                        checked={settings.layers[layer]}
+                        onChange={(event) => onUpdateSetting("layers", { ...settings.layers, [layer]: event.target.checked })}
+                        className="h-4 w-4 accent-primary"
+                      />
+                      {layer}
+                    </label>
+                  ))}
+                </div>
+              </ControlField>
+            </div>
+            <div className="mt-4">
+              <LoopSummary loop={loop} compact onTempoChange={onUpdateCurrentTempo} />
             </div>
           </CardContent>
         </Card>

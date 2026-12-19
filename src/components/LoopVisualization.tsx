@@ -6,6 +6,7 @@ import {
   createNewEditableNote,
   PIANO_ROLL_STEPS_PER_BEAT,
   type EditableLoop,
+  type EditableLoopNote,
 } from "../music/editor";
 import type { GeneratedLoop, NoteLayerName } from "../music/types";
 import { Button } from "./ui/button";
@@ -32,6 +33,8 @@ type DragState =
       kind: "move";
       noteId: string;
       pointerId: number;
+      originX: number;
+      originY: number;
       stepOffset: number;
       pitchOffset: number;
     }
@@ -39,6 +42,8 @@ type DragState =
       kind: "resize";
       noteId: string;
       pointerId: number;
+      originX: number;
+      originY: number;
       startStep: number;
     };
 
@@ -120,6 +125,7 @@ export function LoopVisualization({
   const [activeEditLayer, setActiveEditLayer] = useState<NoteLayerName>("melody");
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
+  const [dragPreview, setDragPreview] = useState<EditableLoopNote | null>(null);
   const model = useMemo(() => mapLoopToVisualization(editableLoop), [editableLoop]);
 
   const rows = useMemo(() => {
@@ -221,22 +227,17 @@ export function LoopVisualization({
   });
 
   const referenceNotes = model.notes.filter((note) => note.layer !== activeEditLayer);
-  const editableNotes = model.notes.filter((note) => note.layer === activeEditLayer);
-
-  const updateNote = (noteId: string, updater: (note: EditableLoop["notes"][number]) => EditableLoop["notes"][number]) => {
-    const nextNotes = editableLoop.notes.map((note) => {
-      if (note.id !== noteId) {
-        return note;
-      }
-
-      return clampEditableNoteToLoop(updater(note), editableLoop.totalSteps);
-    });
-
-    onLoopChange({
-      ...editableLoop,
-      notes: nextNotes,
-    });
-  };
+  const editableNotes = model.notes.filter((note) => note.layer === activeEditLayer).map((note) =>
+    dragPreview?.id === note.id
+      ? {
+          ...note,
+          ...dragPreview,
+          pitchName: Note.fromMidi(dragPreview.pitch),
+          startBeat: dragPreview.startStep / PIANO_ROLL_STEPS_PER_BEAT,
+          durationBeats: dragPreview.durationSteps / PIANO_ROLL_STEPS_PER_BEAT,
+        }
+      : note,
+  );
 
   const getPointerPosition = (event: { clientX: number; clientY: number }) => {
     const svg = svgRef.current;
@@ -285,26 +286,26 @@ export function LoopVisualization({
     setSelectedNoteId(newNote.id);
   };
 
-  const handleSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragState || !editableLoop) {
-      return;
+  const getDraggedNote = (event: React.PointerEvent<SVGSVGElement>): EditableLoopNote | null => {
+    if (!dragState || event.pointerId !== dragState.pointerId) {
+      return null;
     }
 
     const position = getPointerPosition(event);
+    const note = editableLoop.notes.find((candidate) => candidate.id === dragState.noteId);
 
-    if (!position) {
-      return;
+    if (!position || !note || Math.hypot(event.clientX - dragState.originX, event.clientY - dragState.originY) < 3) {
+      return null;
     }
 
     if (dragState.kind === "move") {
       const step = getStepFromPointer(position.gridX, pixelsPerStep, editableLoop.totalSteps);
       const pitch = getPitchFromPointer(position.gridY, ROW_HEIGHT, model.maxPitch, rows.length);
-      updateNote(dragState.noteId, (note) => ({
+      return clampEditableNoteToLoop({
         ...note,
         startStep: step - dragState.stepOffset,
         pitch: pitch + dragState.pitchOffset,
-      }));
-      return;
+      }, editableLoop.totalSteps);
     }
 
     const endStep = Math.max(
@@ -312,20 +313,33 @@ export function LoopVisualization({
       Math.round(position.gridX / pixelsPerStep),
     );
 
-    updateNote(dragState.noteId, (note) => ({
+    return clampEditableNoteToLoop({
       ...note,
       durationSteps: endStep - dragState.startStep,
-    }));
+    }, editableLoop.totalSteps);
+  };
+
+  const handleSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (dragState) {
+      setDragPreview(getDraggedNote(event));
+    }
   };
 
   const handleSvgPointerUp = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragState) {
+    if (!dragState || event.pointerId !== dragState.pointerId) {
       return;
     }
 
-    if (event.pointerId === dragState.pointerId) {
-      setDragState(null);
+    const changed = getDraggedNote(event);
+    if (changed) {
+      onLoopChange({
+        ...editableLoop,
+        notes: editableLoop.notes.map((note) => note.id === changed.id ? changed : note),
+      });
     }
+
+    setDragState(null);
+    setDragPreview(null);
   };
 
   return (
@@ -434,7 +448,10 @@ export function LoopVisualization({
               preserveAspectRatio="xMinYMin meet"
               onPointerMove={handleSvgPointerMove}
               onPointerUp={handleSvgPointerUp}
-              onPointerCancel={() => setDragState(null)}
+              onPointerCancel={() => {
+                setDragState(null);
+                setDragPreview(null);
+              }}
             >
               <rect
                 x={PITCH_LABEL_WIDTH}
@@ -581,10 +598,13 @@ export function LoopVisualization({
                         }
 
                         setSelectedNoteId(note.id);
+                        svgRef.current?.setPointerCapture(event.pointerId);
                         setDragState({
                           kind: "move",
                           noteId: note.id,
                           pointerId: event.pointerId,
+                          originX: event.clientX,
+                          originY: event.clientY,
                           stepOffset: getStepFromPointer(position.gridX, pixelsPerStep, editableLoop.totalSteps) - note.startStep,
                           pitchOffset: note.pitch - getPitchFromPointer(position.gridY, ROW_HEIGHT, model.maxPitch, rows.length),
                         });
@@ -601,10 +621,13 @@ export function LoopVisualization({
                       onPointerDown={(event) => {
                         event.stopPropagation();
                         setSelectedNoteId(note.id);
+                        svgRef.current?.setPointerCapture(event.pointerId);
                         setDragState({
                           kind: "resize",
                           noteId: note.id,
                           pointerId: event.pointerId,
+                          originX: event.clientX,
+                          originY: event.clientY,
                           startStep: note.startStep,
                         });
                       }}

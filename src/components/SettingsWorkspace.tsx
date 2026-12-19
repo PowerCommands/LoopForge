@@ -4,6 +4,7 @@ import dropboxLogo from "../assets/images/dropbox.png";
 import type { StoredArrangement } from "../music/arrangementLibrary";
 import {
   APP_STORAGE_KEYS,
+  BackupRestoreError,
   createAppBackupPayload,
   deleteAllManagedStorageFiles,
   deleteManagedStorageFile,
@@ -78,6 +79,17 @@ export function SettingsWorkspace({ arrangements, onStorageChanged }: SettingsWo
     setSyncStatus("Backup exported successfully.");
   };
 
+  const handleRestoreError = (error: unknown) => {
+    if (error instanceof BackupRestoreError) {
+      downloadTextFile(
+        `loop-forge-recovery-${formatTimestampForFilename(new Date().toISOString())}.json`,
+        serializeAppBackup(error.recoveryBackup),
+        "application/json",
+      );
+    }
+    setSyncStatus(error instanceof Error ? error.message : "Backup restore failed.");
+  };
+
   const handleImportBackup = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
 
@@ -105,7 +117,7 @@ export function SettingsWorkspace({ arrangements, onStorageChanged }: SettingsWo
       refreshInsights();
       setSyncStatus("Backup restored successfully.");
     } catch (error) {
-      setSyncStatus(error instanceof Error ? error.message : "Backup restore failed.");
+      handleRestoreError(error);
     } finally {
       event.target.value = "";
     }
@@ -201,22 +213,25 @@ export function SettingsWorkspace({ arrangements, onStorageChanged }: SettingsWo
     }
 
     setIsSyncBusy(true);
-    const result = await downloadBackupFromDropbox();
-
-    if (result.isSuccess && result.backupJson) {
-      const backup = parseAppBackup(result.backupJson);
-      restoreAppBackup(backup);
-      updateSyncMetadata((current) => ({
-        ...current,
-        isConnected: true,
-        lastDownloadAt: new Date().toISOString(),
-      }));
-      onStorageChanged();
+    try {
+      const result = await downloadBackupFromDropbox();
+      if (result.isSuccess && result.backupJson) {
+        const backup = parseAppBackup(result.backupJson);
+        restoreAppBackup(backup);
+        updateSyncMetadata((current) => ({
+          ...current,
+          isConnected: true,
+          lastDownloadAt: new Date().toISOString(),
+        }));
+        onStorageChanged();
+      }
+      setSyncStatus(result.message);
+    } catch (error) {
+      handleRestoreError(error);
+    } finally {
+      refreshInsights();
+      setIsSyncBusy(false);
     }
-
-    refreshInsights();
-    setSyncStatus(result.message);
-    setIsSyncBusy(false);
   };
 
   const togglePath = (path: string) => {

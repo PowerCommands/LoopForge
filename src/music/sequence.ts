@@ -1,8 +1,9 @@
+import { getRhythmicStepCount, type RhythmicStepCount } from "./groove";
+import type { RandomSource } from "./random";
 import type {
   SequenceDensity,
   SequenceEvolution,
   SequencePattern,
-  SequencePatternLength,
   SequenceSettings,
   SequenceStepState,
   SequenceStyle,
@@ -42,10 +43,11 @@ const EVOLUTION_MUTATION_INTENSITY: Record<SequenceEvolution, number> = {
   "call & response": 0.55,
 };
 
-export function createBaseSequencePattern(layer: SequenceLayer, settings: SequenceSettings): SequencePattern {
-  const steps = Array.from({ length: settings.patternLength }, (_, index) => createInitialStep(layer, settings, index));
+export function createBaseSequencePattern(layer: SequenceLayer, settings: SequenceSettings, random: RandomSource): SequencePattern {
+  const length = getRhythmicStepCount(settings);
+  const steps = Array.from({ length }, (_, index) => createInitialStep(layer, settings, index, random));
   return normalizePattern({
-    length: settings.patternLength,
+    length,
     steps,
   });
 }
@@ -56,6 +58,7 @@ export function createPatternForBar(
   settings: SequenceSettings,
   barIndex: number,
   totalBars: number,
+  random: RandomSource,
 ): SequencePattern {
   if (barIndex === 0) {
     return basePattern;
@@ -63,8 +66,8 @@ export function createPatternForBar(
 
   const evolutionChanceBoost = getEvolutionMutationChanceBoost(settings.evolution, barIndex, totalBars, layer);
 
-  if (Math.random() > clampProbability(VARIATION_MUTATION_CHANCE[settings.variation] + evolutionChanceBoost)) {
-    return applyEvolutionPatternShape(basePattern, basePattern, settings.evolution, barIndex, totalBars, layer);
+  if (random() > clampProbability(VARIATION_MUTATION_CHANCE[settings.variation] + evolutionChanceBoost)) {
+    return applyEvolutionPatternShape(basePattern, basePattern, settings.evolution, barIndex, totalBars, layer, random);
   }
 
   const nextPattern: SequencePattern = {
@@ -80,14 +83,14 @@ export function createPatternForBar(
   );
 
   for (let mutationIndex = 0; mutationIndex < mutationCount; mutationIndex += 1) {
-    const stepIndex = 1 + Math.floor(Math.random() * (nextPattern.steps.length - 1));
-    nextPattern.steps[stepIndex] = mutateStepState(nextPattern.steps, stepIndex, layer, settings.style);
+    const stepIndex = 1 + Math.floor(random() * (nextPattern.steps.length - 1));
+    nextPattern.steps[stepIndex] = mutateStepState(nextPattern.steps, stepIndex, layer, settings.style, random);
   }
 
-  return applyEvolutionPatternShape(normalizePattern(nextPattern), basePattern, settings.evolution, barIndex, totalBars, layer);
+  return applyEvolutionPatternShape(normalizePattern(nextPattern), basePattern, settings.evolution, barIndex, totalBars, layer, random);
 }
 
-export function getPatternStepDuration(length: SequencePatternLength): number {
+export function getPatternStepDuration(length: RhythmicStepCount): number {
   return 4 / length;
 }
 
@@ -121,19 +124,19 @@ export function getSequenceWindows(pattern: SequencePattern): SequenceWindow[] {
   return windows;
 }
 
-function createInitialStep(layer: SequenceLayer, settings: SequenceSettings, stepIndex: number): SequenceStepState {
+function createInitialStep(layer: SequenceLayer, settings: SequenceSettings, stepIndex: number, random: RandomSource): SequenceStepState {
   if (stepIndex === 0) {
     return "trigger";
   }
 
   const triggerChance = getTriggerChance(layer, settings, stepIndex);
 
-  if (Math.random() < triggerChance) {
+  if (random() < triggerChance) {
     return "trigger";
   }
 
   const holdChance = getHoldChance(layer, settings.style);
-  return Math.random() < holdChance ? "hold" : "rest";
+  return random() < holdChance ? "hold" : "rest";
 }
 
 function mutateStepState(
@@ -141,18 +144,19 @@ function mutateStepState(
   stepIndex: number,
   layer: SequenceLayer,
   style: SequenceStyle,
+  random: RandomSource,
 ): SequenceStepState {
   const current = steps[stepIndex];
 
   if (current === "trigger") {
-    return Math.random() < 0.5 ? "rest" : "hold";
+    return random() < 0.5 ? "rest" : "hold";
   }
 
   if (current === "hold") {
-    return Math.random() < 0.5 ? "trigger" : "rest";
+    return random() < 0.5 ? "trigger" : "rest";
   }
 
-  return Math.random() < 0.35 + (layer === "melody" ? 0.08 : 0) + (style === "arp-like" ? 0.08 : 0) ? "trigger" : "hold";
+  return random() < 0.35 + (layer === "melody" ? 0.08 : 0) + (style === "arp-like" ? 0.08 : 0) ? "trigger" : "hold";
 }
 
 function normalizePattern(pattern: SequencePattern): SequencePattern {
@@ -181,7 +185,7 @@ function normalizePattern(pattern: SequencePattern): SequencePattern {
 
 function getTriggerChance(layer: SequenceLayer, settings: SequenceSettings, stepIndex: number): number {
   const baseChance = DENSITY_TRIGGER_CHANCE[settings.density];
-  const stepBias = getStyleBias(settings.style, settings.patternLength, stepIndex);
+  const stepBias = getStyleBias(settings.style, getRhythmicStepCount(settings), stepIndex);
   const layerBias = layer === "bass" ? -0.04 : 0.05;
   return clampProbability(baseChance + stepBias + layerBias);
 }
@@ -208,7 +212,7 @@ function getHoldChance(layer: SequenceLayer, style: SequenceStyle): number {
   }
 }
 
-function getStyleBias(style: SequenceStyle, patternLength: SequencePatternLength, stepIndex: number): number {
+function getStyleBias(style: SequenceStyle, patternLength: RhythmicStepCount, stepIndex: number): number {
   const stepsPerBeat = patternLength / 4;
   const stepInBeat = stepIndex % stepsPerBeat;
   const isDownbeat = stepInBeat === 0;
@@ -327,6 +331,7 @@ function applyEvolutionPatternShape(
   barIndex: number,
   totalBars: number,
   layer: SequenceLayer,
+  random: RandomSource,
 ): SequencePattern {
   if (evolution === "static") {
     return pattern;
@@ -338,14 +343,14 @@ function applyEvolutionPatternShape(
   if (evolution === "subtle variation") {
     if (barIndex === totalBars - 1) {
       addEndingFigure(steps, layer === "melody" ? 2 : 1);
-    } else if (Math.random() < 0.45) {
-      softenOneInteriorTrigger(steps);
+    } else if (random() < 0.45) {
+      softenOneInteriorTrigger(steps, random);
     }
   }
 
   if (evolution === "developing") {
     if (progress >= 0.4) {
-      addInteriorTrigger(steps, basePattern.steps, Math.random() < 0.45);
+      addInteriorTrigger(steps, basePattern.steps, random() < 0.45);
     }
 
     if (progress >= 0.7) {
@@ -355,7 +360,7 @@ function applyEvolutionPatternShape(
 
   if (evolution === "call & response") {
     if (barIndex % 2 === 1) {
-      softenOneInteriorTrigger(steps);
+      softenOneInteriorTrigger(steps, random);
       createResponseGap(steps);
     } else if (barIndex >= 2) {
       addEndingFigure(steps, layer === "melody" ? 2 : 1);
@@ -368,7 +373,7 @@ function applyEvolutionPatternShape(
   });
 }
 
-function softenOneInteriorTrigger(steps: SequenceStepState[]): void {
+function softenOneInteriorTrigger(steps: SequenceStepState[], random: RandomSource): void {
   const triggerIndexes = steps
     .map((step, index) => ({ step, index }))
     .filter(({ step, index }) => step === "trigger" && index > 0 && index < steps.length - 1)
@@ -378,7 +383,7 @@ function softenOneInteriorTrigger(steps: SequenceStepState[]): void {
     return;
   }
 
-  const targetIndex = triggerIndexes[Math.floor(Math.random() * triggerIndexes.length)];
+  const targetIndex = triggerIndexes[Math.floor(random() * triggerIndexes.length)];
   steps[targetIndex] = "rest";
 }
 

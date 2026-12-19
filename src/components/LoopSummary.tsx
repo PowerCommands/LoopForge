@@ -1,11 +1,13 @@
 import type { GeneratedLoop } from "../music/types";
+import { Input } from "./ui/input";
 
 interface LoopSummaryProps {
   loop: GeneratedLoop | null;
   compact?: boolean;
+  onTempoChange: (tempo: number) => void;
 }
 
-export function LoopSummary({ loop, compact = false }: LoopSummaryProps) {
+export function LoopSummary({ loop, compact = false, onTempoChange }: LoopSummaryProps) {
   if (!loop) {
     return (
       <section className="rounded-lg border border-dashed border-border bg-white/50 p-4 dark:bg-[#17152d]">
@@ -24,13 +26,38 @@ export function LoopSummary({ loop, compact = false }: LoopSummaryProps) {
         Key / Scale: {loop.settings.key} {loop.settings.scale}
       </p>
       <ul className={`m-0 text-sm text-muted-foreground ${compact ? "space-y-1.5 pl-5" : "space-y-2 pl-5"}`}>
-        <li>Tempo: {loop.settings.tempo} BPM</li>
+        <li>
+          <label className="inline-flex items-center gap-2">
+            Current tempo
+            <Input
+              key={`${loop.id}-${loop.settings.tempo}`}
+              aria-label="Current tempo"
+              type="number"
+              min={60}
+              max={180}
+              step="any"
+              defaultValue={loop.settings.tempo}
+              className="h-7 w-20 px-2"
+              onBlur={(event) => {
+                const tempo = event.currentTarget.valueAsNumber;
+                if (Number.isFinite(tempo) && tempo >= 60 && tempo <= 180) onTempoChange(tempo);
+                else event.currentTarget.value = String(loop.settings.tempo);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.currentTarget.blur();
+              }}
+            />
+            BPM
+          </label>
+        </li>
         <li>Section: {formatSectionLabel(loop.settings.section)}</li>
         <li>
           Chord progression:{" "}
           {loop.chords.length > 0
             ? loop.chords.map((chord) => chord.symbol.split(" ")[0]).join(" - ")
             : "No chords enabled"}
+          {loop.chords.length > 0 && !loop.chords.some((chord) => chord.notes.length > 0) ? " (unplayed)" : ""}
+          {loop.chords.some((chord) => chord.edited) ? " (edited voicing)" : ""}
         </li>
         <li>Length: {loop.settings.length} bars</li>
         <li>

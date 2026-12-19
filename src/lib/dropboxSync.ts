@@ -143,9 +143,11 @@ export async function connectToDropbox(): Promise<DropboxConnectionResult> {
 
 export async function uploadBackupToDropbox(): Promise<DropboxConnectionResult> {
   try {
-    const accessToken = await ensureDropboxAccessToken();
     const payload = createAppBackupPayload();
     const content = serializeAppBackup(payload);
+    // Refuse to replace a recoverable remote backup with corrupt local data.
+    parseAppBackup(content);
+    const accessToken = await ensureDropboxAccessToken();
 
     const response = await fetch(DROPBOX_UPLOAD_URL, {
       method: "POST",

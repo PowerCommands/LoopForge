@@ -1,11 +1,11 @@
+import { applyGrooveToBeat, getRhythmicStepCount } from "../../music/groove";
+import type { RandomSource } from "../../music/random";
 import type {
   DrumEvent,
   DrumInstrument,
   LoopSettings,
   SequenceDensity,
   SequenceEvolution,
-  SequenceGroove,
-  SequencePatternLength,
   SequenceStyle,
   SequenceVariation,
 } from "../../music/types";
@@ -43,8 +43,8 @@ function clampVelocity(value: number): number {
   return Math.min(0.98, Math.max(0.2, value));
 }
 
-function shouldPlaceHit(baseChance: number, density: SequenceDensity): boolean {
-  return Math.random() < Math.min(0.95, baseChance * DENSITY_HIT_FACTOR[density]);
+function shouldPlaceHit(baseChance: number, density: SequenceDensity, random: RandomSource): boolean {
+  return random() < Math.min(0.95, baseChance * DENSITY_HIT_FACTOR[density]);
 }
 
 function mark(pattern: DrumPattern, instrument: DrumInstrument, step: number): void {
@@ -67,7 +67,7 @@ function unmark(pattern: DrumPattern, instrument: DrumInstrument, step: number):
   steps[step] = false;
 }
 
-function createBaseKickPattern(stepCount: number, style: SequenceStyle, density: SequenceDensity): boolean[] {
+function createBaseKickPattern(stepCount: number, style: SequenceStyle, density: SequenceDensity, random: RandomSource): boolean[] {
   const kick = Array.from({ length: stepCount }, () => false);
   const beats = 4;
   const stepsPerBeat = stepCount / beats;
@@ -81,17 +81,17 @@ function createBaseKickPattern(stepCount: number, style: SequenceStyle, density:
   }
 
   if (style === "straight" || style === "legato" || style === "flowing") {
-    if (density !== "low" && shouldPlaceHit(0.48, density)) {
+    if (density !== "low" && shouldPlaceHit(0.48, density, random)) {
       kick[Math.min(stepCount - 1, Math.round(1.5 * stepsPerBeat))] = true;
     }
   }
 
   if (style === "syncopated") {
-    if (shouldPlaceHit(0.65, density)) {
+    if (shouldPlaceHit(0.65, density, random)) {
       kick[Math.min(stepCount - 1, Math.round(0.75 * stepsPerBeat))] = true;
     }
 
-    if (shouldPlaceHit(0.58, density)) {
+    if (shouldPlaceHit(0.58, density, random)) {
       kick[Math.min(stepCount - 1, Math.round(2.5 * stepsPerBeat))] = true;
     }
 
@@ -106,7 +106,7 @@ function createBaseKickPattern(stepCount: number, style: SequenceStyle, density:
         kick[Math.min(stepCount - 1, Math.round(beat * stepsPerBeat))] = true;
       }
 
-      if (density !== "low" && shouldPlaceHit(0.36, density)) {
+      if (density !== "low" && shouldPlaceHit(0.36, density, random)) {
         kick[Math.min(stepCount - 1, Math.round(beat * stepsPerBeat + stepsPerBeat * 0.5))] = true;
       }
     }
@@ -115,7 +115,7 @@ function createBaseKickPattern(stepCount: number, style: SequenceStyle, density:
   if (style === "staccato") {
     for (let step = 0; step < stepCount; step += 1) {
       if (step !== 0 && step % Math.max(1, Math.round(stepsPerBeat)) !== 0) {
-        kick[step] = kick[step] && Math.random() < 0.35;
+        kick[step] = kick[step] && random() < 0.35;
       }
     }
   }
@@ -133,11 +133,11 @@ function createBaseKickPattern(stepCount: number, style: SequenceStyle, density:
   }
 
   if (density === "high") {
-    if (shouldPlaceHit(0.5, density)) {
+    if (shouldPlaceHit(0.5, density, random)) {
       kick[Math.min(stepCount - 1, Math.round(1.25 * stepsPerBeat))] = true;
     }
 
-    if (shouldPlaceHit(0.44, density)) {
+    if (shouldPlaceHit(0.44, density, random)) {
       kick[Math.min(stepCount - 1, Math.round(3.5 * stepsPerBeat) - 1)] = true;
     }
   }
@@ -145,7 +145,7 @@ function createBaseKickPattern(stepCount: number, style: SequenceStyle, density:
   return kick;
 }
 
-function createBaseSnarePattern(stepCount: number, style: SequenceStyle, density: SequenceDensity): boolean[] {
+function createBaseSnarePattern(stepCount: number, style: SequenceStyle, density: SequenceDensity, random: RandomSource): boolean[] {
   const snare = Array.from({ length: stepCount }, () => false);
   const stepsPerBeat = stepCount / 4;
 
@@ -159,18 +159,18 @@ function createBaseSnarePattern(stepCount: number, style: SequenceStyle, density
   const backbeatFour = Math.min(stepCount - 1, Math.round(stepsPerBeat * 3));
   snare[backbeatFour] = true;
 
-  if (style === "syncopated" && density !== "low" && shouldPlaceHit(0.34, density)) {
+  if (style === "syncopated" && density !== "low" && shouldPlaceHit(0.34, density, random)) {
     snare[Math.min(stepCount - 1, Math.round(stepsPerBeat * 1.75))] = true;
   }
 
   if (style === "flowing" || style === "legato") {
-    if (density === "high" && shouldPlaceHit(0.26, density)) {
+    if (density === "high" && shouldPlaceHit(0.26, density, random)) {
       snare[Math.min(stepCount - 1, Math.round(stepsPerBeat * 3.5))] = true;
     }
   }
 
   if (style === "arp-like") {
-    if (density !== "low" && shouldPlaceHit(0.3, density)) {
+    if (density !== "low" && shouldPlaceHit(0.3, density, random)) {
       snare[Math.min(stepCount - 1, Math.round(stepsPerBeat * 1.5))] = true;
     }
   }
@@ -178,7 +178,7 @@ function createBaseSnarePattern(stepCount: number, style: SequenceStyle, density
   return snare;
 }
 
-function createBaseHatPattern(stepCount: number, style: SequenceStyle, density: SequenceDensity): boolean[] {
+function createBaseHatPattern(stepCount: number, style: SequenceStyle, density: SequenceDensity, random: RandomSource): boolean[] {
   const hihat = Array.from({ length: stepCount }, () => false);
   const interval = getHatInterval(stepCount, style, density);
 
@@ -188,7 +188,7 @@ function createBaseHatPattern(stepCount: number, style: SequenceStyle, density: 
 
   if ((style === "flowing" || style === "legato") && density !== "low") {
     for (let step = Math.floor(interval / 2); step < stepCount; step += interval) {
-      if (shouldPlaceHit(0.3, density)) {
+      if (shouldPlaceHit(0.3, density, random)) {
         hihat[Math.min(stepCount - 1, step)] = true;
       }
     }
@@ -196,7 +196,7 @@ function createBaseHatPattern(stepCount: number, style: SequenceStyle, density: 
 
   if (style === "arp-like" || density === "high") {
     for (let step = 0; step < stepCount; step += Math.max(1, Math.floor(interval / 2))) {
-      if (step % interval !== 0 && shouldPlaceHit(style === "arp-like" ? 0.72 : 0.55, density)) {
+      if (step % interval !== 0 && shouldPlaceHit(style === "arp-like" ? 0.72 : 0.55, density, random)) {
         hihat[Math.min(stepCount - 1, step)] = true;
       }
     }
@@ -234,11 +234,11 @@ function getHatInterval(stepCount: number, style: SequenceStyle, density: Sequen
   return Math.max(1, Math.round(stepCount / 4));
 }
 
-function createBasePattern(stepCount: number, settings: LoopSettings): DrumPattern {
+function createBasePattern(stepCount: number, settings: LoopSettings, random: RandomSource): DrumPattern {
   return {
-    kick: createBaseKickPattern(stepCount, settings.sequence.style, settings.sequence.density),
-    snare: createBaseSnarePattern(stepCount, settings.sequence.style, settings.sequence.density),
-    hihat: createBaseHatPattern(stepCount, settings.sequence.style, settings.sequence.density),
+    kick: createBaseKickPattern(stepCount, settings.sequence.style, settings.sequence.density, random),
+    snare: createBaseSnarePattern(stepCount, settings.sequence.style, settings.sequence.density, random),
+    hihat: createBaseHatPattern(stepCount, settings.sequence.style, settings.sequence.density, random),
   };
 }
 
@@ -255,6 +255,7 @@ function applyBarVariation(
   settings: LoopSettings,
   barIndex: number,
   totalBars: number,
+  random: RandomSource,
 ): DrumPattern {
   if (barIndex === 0 || settings.sequence.variation === "low" && settings.sequence.evolution === "static") {
     return clonePattern(basePattern);
@@ -267,7 +268,7 @@ function applyBarVariation(
 
   if (settings.sequence.evolution === "developing") {
     for (let step = 0; step < pattern.hihat.length; step += 1) {
-      if (!pattern.hihat[step] && Math.random() < 0.08 + development * 0.16 && settings.sequence.density !== "low") {
+      if (!pattern.hihat[step] && random() < 0.08 + development * 0.16 && settings.sequence.density !== "low") {
         pattern.hihat[step] = step % 2 === 1;
       }
     }
@@ -275,7 +276,7 @@ function applyBarVariation(
 
   if (settings.sequence.evolution === "call & response" && barIndex >= Math.floor(totalBars / 2)) {
     for (let step = 0; step < pattern.kick.length; step += 1) {
-      if (step % 2 === 1 && Math.random() < 0.24) {
+      if (step % 2 === 1 && random() < 0.24) {
         pattern.kick[step] = !pattern.kick[step];
       }
     }
@@ -284,7 +285,7 @@ function applyBarVariation(
   for (let step = endingStart; step < pattern.kick.length; step += 1) {
     const isLastStep = step === pattern.kick.length - 1;
 
-    if (settings.sequence.evolution !== "static" && settings.sequence.density !== "low" && Math.random() < 0.2 + development * 0.2) {
+    if (settings.sequence.evolution !== "static" && settings.sequence.density !== "low" && random() < 0.2 + development * 0.2) {
       pattern.hihat[step] = true;
     }
 
@@ -292,7 +293,7 @@ function applyBarVariation(
       pattern.kick[step] = true;
     }
 
-    if (settings.sequence.variation !== "low" && step >= endingStart + 1 && Math.random() < 0.18) {
+    if (settings.sequence.variation !== "low" && step >= endingStart + 1 && random() < 0.18) {
       pattern.snare[step] = settings.sequence.density === "high";
     }
   }
@@ -304,33 +305,8 @@ function applyBarVariation(
   return pattern;
 }
 
-function getGrooveOffset(stepIndex: number, stepDuration: number, groove: SequenceGroove, patternLength: SequencePatternLength): number {
-  if (groove === "swing") {
-    const stepsPerBeat = patternLength / 4;
-    const stepInBeat = stepIndex % stepsPerBeat;
-    const offbeatStep = Math.floor(stepsPerBeat / 2);
-
-    return stepInBeat === offbeatStep ? stepDuration * 0.18 : 0;
-  }
-
-  if (groove === "triplet") {
-    const stepsPerBeat = patternLength / 4;
-    const stepInBeat = stepIndex % stepsPerBeat;
-
-    if (stepsPerBeat === 4) {
-      const tripletOffsets = [0, stepDuration * 0.12, -stepDuration * 0.06, stepDuration * 0.08];
-      return tripletOffsets[stepInBeat] ?? 0;
-    }
-
-    const tripletOffsets = [0, stepDuration * 0.14];
-    return tripletOffsets[stepInBeat] ?? 0;
-  }
-
-  return 0;
-}
-
 function getVelocity(instrument: DrumInstrument, stepIndex: number, settings: LoopSettings): number {
-  const stepsPerBeat = settings.sequence.patternLength / 4;
+  const stepsPerBeat = getRhythmicStepCount(settings.sequence) / 4;
   const stepInBeat = stepIndex % stepsPerBeat;
   const isDownbeat = stepInBeat === 0;
   const accentBoost = instrument === "kick"
@@ -347,9 +323,9 @@ function getVelocity(instrument: DrumInstrument, stepIndex: number, settings: Lo
   );
 }
 
-function buildEventsForBar(pattern: DrumPattern, settings: LoopSettings, barIndex: number): DrumEvent[] {
+function buildEventsForBar(pattern: DrumPattern, settings: LoopSettings, barIndex: number, eventPrefix: string): DrumEvent[] {
   const events: DrumEvent[] = [];
-  const stepDuration = 4 / settings.sequence.patternLength;
+  const stepDuration = 4 / getRhythmicStepCount(settings.sequence);
   const barOffset = barIndex * 4;
 
   DRUM_INSTRUMENTS.forEach((instrument) => {
@@ -358,11 +334,19 @@ function buildEventsForBar(pattern: DrumPattern, settings: LoopSettings, barInde
         return;
       }
 
+      const nominalTime = barOffset + stepIndex * stepDuration;
+      const time = applyGrooveToBeat(nominalTime, settings.sequence.groove);
+
       events.push({
+        id: `${eventPrefix}-${barIndex}-${instrument}-${stepIndex}`,
         instrument,
-        time: barOffset + stepIndex * stepDuration + getGrooveOffset(stepIndex, stepDuration, settings.sequence.groove, settings.sequence.patternLength),
-        duration: DRUM_DURATION_BEATS[instrument],
+        nominalTime,
+        grooveOffset: time - nominalTime,
+        expressiveOffset: 0,
+        time,
+        duration: Math.min(DRUM_DURATION_BEATS[instrument], barOffset + 4 - time),
         velocity: getVelocity(instrument, stepIndex, settings),
+        articulation: "hit",
       });
     });
   });
@@ -370,14 +354,14 @@ function buildEventsForBar(pattern: DrumPattern, settings: LoopSettings, barInde
   return events;
 }
 
-export function generateDrumPattern(settings: LoopSettings): DrumEvent[] {
+export function generateDrumPattern(settings: LoopSettings, random: RandomSource, eventPrefix: string): DrumEvent[] {
   const totalBars = settings.length;
-  const basePattern = createBasePattern(settings.sequence.patternLength, settings);
+  const basePattern = createBasePattern(getRhythmicStepCount(settings.sequence), settings, random);
   const events: DrumEvent[] = [];
 
   for (let barIndex = 0; barIndex < totalBars; barIndex += 1) {
-    const barPattern = applyBarVariation(basePattern, settings, barIndex, totalBars);
-    events.push(...buildEventsForBar(barPattern, settings, barIndex));
+    const barPattern = applyBarVariation(basePattern, settings, barIndex, totalBars, random);
+    events.push(...buildEventsForBar(barPattern, settings, barIndex, eventPrefix));
   }
 
   return events.sort((left, right) => left.time - right.time);

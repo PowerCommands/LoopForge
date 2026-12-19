@@ -1,5 +1,6 @@
-import { cloneGeneratedLoop, normalizeGeneratedLoop } from "./arrangement";
-import { APP_STORAGE_KEYS } from "../lib/appStorage";
+import { cloneGeneratedLoop, normalizeSavedLoop } from "./arrangement";
+import { APP_STORAGE_KEYS } from "../lib/storageKeys";
+import { requireArray, requireId, requireNumber, requireRecord, requireString, requireUniqueIds } from "./documentValidation";
 import type { SavedLoop } from "./types";
 
 export interface StoredArrangementLoop {
@@ -40,64 +41,44 @@ export function createStoredArrangement(name: string, url: string, savedLoops: S
   };
 }
 
-export function loadStoredArrangements(): StoredArrangement[] {
-  if (typeof window === "undefined") {
-    return [];
-  }
-
-  const raw = window.localStorage.getItem(ARRANGEMENT_LIBRARY_STORAGE_KEY);
-
-  if (!raw) {
-    return [];
-  }
-
-  try {
-    const parsed = JSON.parse(raw) as Partial<StoredArrangement>[];
-
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-
-    return parsed.flatMap((arrangement) => {
-      if (
-        typeof arrangement?.id !== "string" ||
-        typeof arrangement?.name !== "string" ||
-        typeof arrangement?.tempo !== "number" ||
-        typeof arrangement?.createdAt !== "string" ||
-        !Array.isArray(arrangement?.loops)
-      ) {
-        return [];
-      }
-
-      return [
-        {
-          id: arrangement.id,
-          name: arrangement.name,
-          url: typeof arrangement.url === "string" ? arrangement.url : "",
-          tempo: arrangement.tempo,
-          createdAt: arrangement.createdAt,
-          text1: typeof arrangement.text1 === "string" ? arrangement.text1 : "",
-          text2: typeof arrangement.text2 === "string" ? arrangement.text2 : "",
-          loops: arrangement.loops.map((loop) => ({
-            ...loop,
-            seconds:
-              typeof loop.seconds === "number" && Number.isFinite(loop.seconds) && loop.seconds > 0
-                ? Math.round(loop.seconds)
-                : Math.round((loop.loop.totalBeats * 60) / loop.loop.settings.tempo),
-            loop: normalizeGeneratedLoop(loop.loop),
-          })),
-        },
-      ];
-    });
-  } catch {
-    return [];
-  }
+export function parseStoredArrangements(value: unknown): StoredArrangement[] {
+  const arrangements = requireArray(value, "Arrangement library").map((value) => {
+    const record = requireRecord(value, "Arrangement");
+    const loops = requireArray(record.loops, "Arrangement loops").map(normalizeSavedLoop);
+    requireUniqueIds(loops, "Arrangement");
+    return {
+      id: requireId(record.id, "Arrangement identifier"),
+      name: requireString(record.name, "Arrangement name"),
+      url: requireString(record.url ?? "", "Arrangement URL"),
+      tempo: requireNumber(record.tempo, "Arrangement tempo", 60, 180),
+      createdAt: requireString(record.createdAt, "Arrangement creation time"),
+      text1: requireString(record.text1 ?? "", "Arrangement lyrics"),
+      text2: requireString(record.text2 ?? "", "Arrangement lyrics"),
+      loops,
+    };
+  });
+  requireUniqueIds(arrangements, "Arrangement library");
+  return arrangements;
 }
 
-export function saveStoredArrangements(arrangements: StoredArrangement[]): void {
-  if (typeof window === "undefined") {
+export function loadStoredArrangements(storage?: Storage): StoredArrangement[] {
+  const target = storage ?? (typeof window !== "undefined" ? window.localStorage : undefined);
+  if (!target) {
+    return [];
+  }
+  const raw = target.getItem(ARRANGEMENT_LIBRARY_STORAGE_KEY);
+  if (raw === null) {
+    return [];
+  }
+  return parseStoredArrangements(JSON.parse(raw));
+}
+
+export function saveStoredArrangements(arrangements: StoredArrangement[], storage?: Storage): void {
+  const target = storage ?? (typeof window !== "undefined" ? window.localStorage : undefined);
+  if (!target) {
     return;
   }
-
-  window.localStorage.setItem(ARRANGEMENT_LIBRARY_STORAGE_KEY, JSON.stringify(arrangements));
+  // Keep the original raw library recoverable if loading or migration failed.
+  loadStoredArrangements(target);
+  target.setItem(ARRANGEMENT_LIBRARY_STORAGE_KEY, JSON.stringify(parseStoredArrangements(arrangements)));
 }

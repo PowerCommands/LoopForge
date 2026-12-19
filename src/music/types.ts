@@ -32,7 +32,7 @@ export interface SequenceSettings {
 }
 
 export interface SequencePattern {
-  length: SequencePatternLength;
+  length: SequencePatternLength | 12 | 24;
   steps: SequenceStepState[];
 }
 
@@ -47,33 +47,57 @@ export interface LoopSettings {
   sequence: SequenceSettings;
 }
 
-export interface TimedNote {
-  note: string;
+/** Absolute quarter-note positions. Playback and export use time directly. */
+export interface MusicalEvent {
+  id: string;
   time: number;
   duration: number;
   velocity: number;
+  nominalTime?: number;
+  grooveOffset?: number;
+  expressiveOffset?: number;
+  articulation?: string;
 }
 
+export interface TimedNote extends MusicalEvent {
+  pitch: number;
+  /** Optional enharmonic spelling of the MIDI pitch. */
+  note?: string;
+}
+
+/** Harmonic span with independent performed notes (including repeated attacks). */
 export interface ChordEvent {
+  id: string;
   symbol: string;
-  notes: string[];
   root: string;
+  quality: string;
+  harmonicFunction?: string;
+  bassNote: number;
+  tones: string[];
   bar: number;
   time: number;
   duration: number;
+  notes: TimedNote[];
+  edited?: boolean;
 }
 
-export interface DrumEvent {
+export interface DrumEvent extends MusicalEvent {
   instrument: DrumInstrument;
-  time: number;
-  duration: number;
-  velocity: number;
+}
+
+export interface GenerationMetadata {
+  seed: number;
+  engineVersion: string;
+  layerRevisions: Record<LayerName, number>;
 }
 
 export interface GeneratedLoop {
+  schemaVersion: 2;
   id: string;
   settings: LoopSettings;
   totalBeats: number;
+  timeSignature: [4, 4];
+  generation?: GenerationMetadata;
   chords: ChordEvent[];
   melody: TimedNote[];
   bass: TimedNote[];

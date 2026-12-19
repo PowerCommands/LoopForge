@@ -1,28 +1,15 @@
-import * as Tone from "tone";
-import type { DrumEvent, DrumInstrument, GeneratedLoop, SavedLoop, TimedNote } from "../music/types";
-import type { ChordEvent } from "../music/types";
+﻿import * as Tone from "tone";
+import type { GeneratedLoop, LayerToggles, SavedLoop } from "../music/types";
+import { getPerformanceEvents } from "../music/performance";
 import {
-  disposeDrumSampler,
-  ensureDrumSamplerLoaded,
-  getDrumSamplerRack,
-  type DrumSamplerRack,
+  createDrumSamplerRack,
+  loadDrumSamples,
 } from "../lib/audio/drumSampler";
 import {
-  disposePianoSampler,
-  ensurePianoSamplerLoaded,
-  getPianoSamplerRack,
-  type PianoSamplerRack,
+  createPianoSamplerRack,
+  loadPianoSamples,
 } from "../lib/audio/pianoSampler";
-
-type ScheduledChordEvent = Omit<ChordEvent, "time"> & { time: string };
-type ScheduledNoteEvent = Omit<TimedNote, "time"> & { time: string };
-type ScheduledDrumEvent = Omit<DrumEvent, "time"> & { time: string };
-
-const DRUM_NOTE_MAP: Record<DrumInstrument, string> = {
-  kick: "C1",
-  snare: "D1",
-  hihat: "F#1",
-};
+import type { SampleMap } from "../lib/audio/sampleRack";
 
 export interface LoopPlaybackInstrumentRack {
   output: Tone.Volume;
@@ -32,28 +19,10 @@ export interface LoopPlaybackInstrumentRack {
   dispose: () => void;
 }
 
-function beatToTransportTime(beats: number): string {
-  const bars = Math.floor(beats / 4);
-  const beatsInBar = beats % 4;
-  const quarters = Math.floor(beatsInBar);
-  const sixteenths = Math.round((beatsInBar - quarters) * 4);
-
-  return `${bars}:${quarters}:${sixteenths}`;
-}
-
-function noteDurationToTransportTime(beats: number): string {
-  const quarters = Math.floor(beats);
-  const sixteenths = Math.round((beats - quarters) * 4);
-
-  if (quarters === 0) {
-    return `0:0:${sixteenths}`;
-  }
-
-  return `0:${quarters}:${sixteenths}`;
-}
-
-function normalizeVolume(volume: number): number {
-  return Math.min(1, Math.max(0, volume));
+// Transport.schedule preserves the fractional tick remainder. Tone.Part's
+// internal note scheduling rounds startOffset to integer ticks instead.
+function beatToTransportTime(beats: number): ReturnType<typeof Tone.Ticks> {
+  return Tone.Ticks(beats * Tone.Transport.PPQ);
 }
 
 export function getLoopDurationSeconds(loop: GeneratedLoop): number {
@@ -61,13 +30,19 @@ export function getLoopDurationSeconds(loop: GeneratedLoop): number {
 }
 
 export function setRackVolume(output: Tone.Volume, volume: number): void {
-  const normalizedVolume = normalizeVolume(volume);
-  output.volume.value = Tone.gainToDb(normalizedVolume <= 0.001 ? 0.001 : normalizedVolume);
+  const normalizedVolume = Math.min(1, Math.max(0, volume));
+  output.mute = normalizedVolume === 0;
+  if (!output.mute) {
+    output.volume.value = Tone.gainToDb(normalizedVolume);
+  }
 }
 
-export function createLoopPlaybackInstrumentRack(): LoopPlaybackInstrumentRack {
-  const pianoRack: PianoSamplerRack = getPianoSamplerRack();
-  const drumRack: DrumSamplerRack = getDrumSamplerRack();
+function createLoopPlaybackInstrumentRack(
+  pianoSamples: SampleMap,
+  drumSamples: SampleMap,
+): LoopPlaybackInstrumentRack {
+  const pianoRack = createPianoSamplerRack(pianoSamples);
+  const drumRack = createDrumSamplerRack(drumSamples);
 
   return {
     output: pianoRack.output,
@@ -75,156 +50,56 @@ export function createLoopPlaybackInstrumentRack(): LoopPlaybackInstrumentRack {
     piano: pianoRack.sampler,
     drums: drumRack.sampler,
     dispose: () => {
-      disposePianoSampler();
-      disposeDrumSampler();
+      pianoRack.dispose();
+      drumRack.dispose();
     },
   };
 }
 
-export function createLoopParts(
-  loop: GeneratedLoop,
-  rack: Pick<LoopPlaybackInstrumentRack, "piano" | "drums">,
-  startBeat = 0,
-): Tone.Part[] {
-  const parts: Tone.Part[] = [];
-
-  if (loop.chords.length > 0) {
-    const chordEvents: ScheduledChordEvent[] = loop.chords.map((chord) => ({
-      ...chord,
-      time: beatToTransportTime(chord.time + startBeat),
-    }));
-
-    parts.push(
-      new Tone.Part<ScheduledChordEvent>((time, chord) => {
-        rack.piano.triggerAttackRelease(
-          chord.notes,
-          noteDurationToTransportTime(chord.duration),
-          time,
-          0.55,
-        );
-      }, chordEvents),
-    );
-  }
-
-  if (loop.melody.length > 0) {
-    const melodyEvents: ScheduledNoteEvent[] = loop.melody.map((note) => ({
-      ...note,
-      time: beatToTransportTime(note.time + startBeat),
-    }));
-
-    parts.push(
-      new Tone.Part<ScheduledNoteEvent>((time, note) => {
-        rack.piano.triggerAttackRelease(
-          note.note,
-          noteDurationToTransportTime(note.duration),
-          time,
-          note.velocity,
-        );
-      }, melodyEvents),
-    );
-  }
-
-  if (loop.bass.length > 0) {
-    const bassEvents: ScheduledNoteEvent[] = loop.bass.map((note) => ({
-      ...note,
-      time: beatToTransportTime(note.time + startBeat),
-    }));
-
-    parts.push(
-      new Tone.Part<ScheduledNoteEvent>((time, note) => {
-        rack.piano.triggerAttackRelease(
-          note.note,
-          noteDurationToTransportTime(note.duration),
-          time,
-          note.velocity,
-        );
-      }, bassEvents),
-    );
-  }
-
-  if (loop.drums.length > 0) {
-    const drumEvents: ScheduledDrumEvent[] = loop.drums.map((event) => ({
-      ...event,
-      time: beatToTransportTime(event.time + startBeat),
-    }));
-
-    parts.push(
-      new Tone.Part<ScheduledDrumEvent>((time, event) => {
-        rack.drums.triggerAttackRelease(
-          DRUM_NOTE_MAP[event.instrument],
-          noteDurationToTransportTime(event.duration),
-          time,
-          event.velocity,
-        );
-      }, drumEvents),
-    );
-  }
-
-  return parts;
-}
-
 class LoopPlaybackEngine {
-  private rack = createLoopPlaybackInstrumentRack();
-
-  private parts: Tone.Part[] = [];
+  private rack: LoopPlaybackInstrumentRack | null = null;
   private scheduledEventIds: number[] = [];
   private playbackRequestId = 0;
+  private volume = 0.3;
 
-  async play(loop: GeneratedLoop): Promise<void> {
+  async play(loop: GeneratedLoop, audibleLayers?: LayerToggles): Promise<boolean> {
     const requestId = ++this.playbackRequestId;
-    await Tone.start();
-    const isReady = await this.ensureReady();
-
-    if (!isReady || requestId !== this.playbackRequestId) {
-      return;
+    if (!(await this.preparePlayback(requestId))) {
+      return false;
     }
 
-    this.resetTransportState();
     this.setTempo(loop.settings.tempo);
     Tone.Transport.loop = true;
-    Tone.Transport.loopEnd = `${loop.settings.length}m`;
-    this.parts = this.createParts(loop);
-    this.parts.forEach((part) => part.start(0));
+    Tone.Transport.loopEnd = `${loop.totalBeats * Tone.Transport.PPQ}i`;
+    this.scheduleLoop(loop, 0, audibleLayers);
     Tone.Transport.start();
+    return true;
   }
 
-  async playLoopOnce(loop: GeneratedLoop): Promise<void> {
+  async playLoopOnce(loop: GeneratedLoop): Promise<boolean> {
     const requestId = ++this.playbackRequestId;
-    await Tone.start();
-    const isReady = await this.ensureReady();
-
-    if (!isReady || requestId !== this.playbackRequestId) {
-      return;
+    if (!(await this.preparePlayback(requestId))) {
+      return false;
     }
 
-    this.resetTransportState();
     this.setTempo(loop.settings.tempo);
     Tone.Transport.loop = false;
-    this.parts = this.createParts(loop);
-    this.parts.forEach((part) => part.start(0));
-
-    const stopId = Tone.Transport.scheduleOnce(() => {
-      this.stop();
-    }, beatToTransportTime(loop.totalBeats));
-
-    this.scheduledEventIds.push(stopId);
+    this.scheduleLoop(loop, 0);
+    this.scheduleStop(loop.totalBeats);
     Tone.Transport.start();
+    return true;
   }
 
-  async playArrangement(savedLoops: SavedLoop[]): Promise<void> {
+  async playArrangement(savedLoops: SavedLoop[]): Promise<boolean> {
     if (savedLoops.length === 0) {
-      return;
+      return false;
     }
 
     const requestId = ++this.playbackRequestId;
-    await Tone.start();
-    const isReady = await this.ensureReady();
-
-    if (!isReady || requestId !== this.playbackRequestId) {
-      return;
+    if (!(await this.preparePlayback(requestId))) {
+      return false;
     }
 
-    this.resetTransportState();
     this.setTempo(savedLoops[0].loop.settings.tempo);
     Tone.Transport.loop = false;
 
@@ -232,27 +107,21 @@ class LoopPlaybackEngine {
     let previousTempo = savedLoops[0].loop.settings.tempo;
 
     savedLoops.forEach((savedLoop, index) => {
-      if (index > 0 && savedLoop.loop.settings.tempo !== previousTempo) {
-        const scheduledId = Tone.Transport.scheduleOnce((time) => {
-          Tone.Transport.bpm.setValueAtTime(savedLoop.loop.settings.tempo, time);
-        }, beatToTransportTime(startBeat));
-
-        this.scheduledEventIds.push(scheduledId);
-        previousTempo = savedLoop.loop.settings.tempo;
+      const tempo = savedLoop.loop.settings.tempo;
+      if (index > 0 && tempo !== previousTempo) {
+        this.scheduledEventIds.push(Tone.Transport.scheduleOnce((time) => {
+          Tone.Transport.bpm.setValueAtTime(tempo, time);
+        }, beatToTransportTime(startBeat)));
+        previousTempo = tempo;
       }
 
-      this.parts.push(...this.createParts(savedLoop.loop, startBeat));
+      this.scheduleLoop(savedLoop.loop, startBeat);
       startBeat += savedLoop.loop.totalBeats;
     });
 
-    this.parts.forEach((part) => part.start(0));
-
-    const stopId = Tone.Transport.scheduleOnce(() => {
-      this.stop();
-    }, beatToTransportTime(startBeat));
-
-    this.scheduledEventIds.push(stopId);
+    this.scheduleStop(startBeat);
     Tone.Transport.start();
+    return true;
   }
 
   setTempo(tempo: number): void {
@@ -260,12 +129,16 @@ class LoopPlaybackEngine {
   }
 
   setVolume(volume: number): void {
-    setRackVolume(this.rack.output, volume);
-    setRackVolume(this.rack.drumsOutput, volume);
+    this.volume = volume;
+    if (this.rack) {
+      setRackVolume(this.rack.output, volume);
+      setRackVolume(this.rack.drumsOutput, volume);
+    }
   }
 
-  preload(): Promise<boolean> {
-    return this.ensureReady();
+  async preload(): Promise<boolean> {
+    await Promise.all([loadPianoSamples(), loadDrumSamples()]);
+    return true;
   }
 
   stop(): void {
@@ -275,36 +148,73 @@ class LoopPlaybackEngine {
 
   dispose(): void {
     this.stop();
-    this.rack.dispose();
   }
 
-  private createParts(loop: GeneratedLoop, startBeat = 0): Tone.Part[] {
-    return createLoopParts(loop, this.rack, startBeat);
+  private scheduleLoop(loop: GeneratedLoop, startBeat: number, audibleLayers?: LayerToggles): void {
+    const rack = this.rack;
+    if (!rack) {
+      throw new Error("Playback instruments have not been initialized.");
+    }
+
+    for (const event of getPerformanceEvents(loop, startBeat, audibleLayers)) {
+      if (event.velocity <= 0) {
+        continue;
+      }
+
+      const sampler = event.layer === "drums" ? rack.drums : rack.piano;
+      const pitch = Tone.Frequency(event.pitch, "midi").toFrequency();
+      const scheduledId = Tone.Transport.schedule((time) => {
+        const tempo = Tone.Transport.bpm.getValueAtTime(time);
+        sampler.triggerAttackRelease(pitch, (event.duration * 60) / tempo, time, event.velocity);
+      }, beatToTransportTime(event.time));
+      this.scheduledEventIds.push(scheduledId);
+    }
   }
 
-  private async ensureReady(): Promise<boolean> {
+  private scheduleStop(endBeat: number): void {
+    const stopId = Tone.Transport.scheduleOnce((time) => {
+      Tone.Transport.stop(time);
+    }, beatToTransportTime(endBeat));
+
+    this.scheduledEventIds.push(stopId);
+  }
+
+  private async preparePlayback(requestId: number): Promise<boolean> {
     try {
-      await Promise.all([ensurePianoSamplerLoaded(), ensureDrumSamplerLoaded()]);
+      await Tone.start();
+      if (requestId !== this.playbackRequestId) {
+        return false;
+      }
+      const [pianoSamples, drumSamples] = await Promise.all([loadPianoSamples(), loadDrumSamples()]);
+      if (requestId !== this.playbackRequestId) {
+        return false;
+      }
+
+      this.resetTransportState();
+      this.rack = createLoopPlaybackInstrumentRack(pianoSamples, drumSamples);
+      this.setVolume(this.volume);
       return true;
-    } catch {
-      return false;
+    } catch (error) {
+      if (requestId !== this.playbackRequestId) {
+        return false;
+      }
+      throw error;
     }
   }
 
   private resetTransportState(): void {
     Tone.Transport.stop();
     Tone.Transport.position = 0;
+    // Groove is already encoded in the authoritative performed onset.
+    Tone.Transport.swing = 0;
     this.scheduledEventIds.forEach((eventId) => Tone.Transport.clear(eventId));
     this.scheduledEventIds = [];
-    this.parts.forEach((part) => part.dispose());
-    this.parts = [];
-    this.rack.piano.releaseAll();
-    this.rack.drums.releaseAll();
+    // Each run owns its output nodes. Disposing them cuts previously scheduled
+    // note tails on stop and on muted-layer playback restarts. Decoded samples
+    // remain cached for the next run.
+    this.rack?.dispose();
+    this.rack = null;
   }
 }
 
 export const playbackEngine = new LoopPlaybackEngine();
-
-export function flattenLoopNotes(loop: GeneratedLoop): TimedNote[] {
-  return [...loop.melody, ...loop.bass];
-}

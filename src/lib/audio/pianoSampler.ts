@@ -1,4 +1,4 @@
-import * as Tone from "tone";
+﻿import { createSampleRack, loadSampleMap, type SampleMap } from "./sampleRack";
 
 const PIANO_SAMPLE_NOTE_MAP = {
   A1: "A1.mp3",
@@ -20,74 +20,18 @@ const PIANO_SAMPLE_NOTE_MAP = {
   A5: "A5.mp3",
 } as const;
 
-export interface PianoSamplerRack {
-  output: Tone.Volume;
-  sampler: Tone.Sampler;
-}
+let loadedSamples: Promise<SampleMap> | null = null;
 
-let pianoSamplerRack: PianoSamplerRack | null = null;
-let pianoSamplerLoadPromise: Promise<PianoSamplerRack> | null = null;
-let pianoSamplerReady = false;
-
-function createPianoSamplerRack(): PianoSamplerRack {
-  const output = new Tone.Volume(0).toDestination();
-  const sampler = new Tone.Sampler({
-    urls: PIANO_SAMPLE_NOTE_MAP,
-    baseUrl: "/samples/piano/",
-    release: 1,
-    onload: () => {
-      pianoSamplerReady = true;
-    },
-  }).connect(output);
-
-  return {
-    output,
-    sampler,
-  };
-}
-
-export function getPianoSamplerRack(): PianoSamplerRack {
-  if (!pianoSamplerRack) {
-    pianoSamplerRack = createPianoSamplerRack();
+export function loadPianoSamples(): Promise<SampleMap> {
+  if (!loadedSamples) {
+    loadedSamples = loadSampleMap(PIANO_SAMPLE_NOTE_MAP, "/samples/piano/").catch((error) => {
+      loadedSamples = null;
+      throw error;
+    });
   }
-
-  return pianoSamplerRack;
+  return loadedSamples;
 }
 
-export async function ensurePianoSamplerLoaded(): Promise<PianoSamplerRack> {
-  const rack = getPianoSamplerRack();
-
-  if (pianoSamplerReady) {
-    return rack;
-  }
-
-  if (!pianoSamplerLoadPromise) {
-    pianoSamplerLoadPromise = Tone.loaded()
-      .then(() => {
-        pianoSamplerReady = true;
-        return rack;
-      })
-      .finally(() => {
-        pianoSamplerLoadPromise = null;
-      });
-  }
-
-  return pianoSamplerLoadPromise;
-}
-
-export function isPianoSamplerReady(): boolean {
-  return pianoSamplerReady;
-}
-
-export function disposePianoSampler(): void {
-  if (!pianoSamplerRack) {
-    return;
-  }
-
-  pianoSamplerRack.sampler.releaseAll();
-  pianoSamplerRack.sampler.dispose();
-  pianoSamplerRack.output.dispose();
-  pianoSamplerRack = null;
-  pianoSamplerLoadPromise = null;
-  pianoSamplerReady = false;
+export function createPianoSamplerRack(samples: SampleMap) {
+  return createSampleRack(samples, 1);
 }

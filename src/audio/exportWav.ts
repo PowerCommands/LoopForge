@@ -1,11 +1,13 @@
-import * as Tone from "tone";
+﻿import * as Tone from "tone";
 import type { GeneratedLoop, SavedLoop } from "../music/types";
+import { getPerformanceEvents } from "../music/performance";
 import {
   getLoopDurationSeconds,
   setRackVolume,
 } from "../playback/transport";
 
 const EXPORT_TAIL_SECONDS = 0.35;
+const EXPORT_GAIN = 0.3;
 type RenderedAudioBuffer = {
   numberOfChannels: number;
   sampleRate: number;
@@ -16,8 +18,8 @@ type RenderedAudioBuffer = {
 interface OfflineExportRack {
   output: Tone.Volume;
   chordSynth: Tone.PolySynth;
-  melodySynth: Tone.Synth;
-  bassSynth: Tone.MonoSynth;
+  melodySynth: Tone.PolySynth<Tone.Synth>;
+  bassSynth: Tone.PolySynth<Tone.MonoSynth>;
   dispose: () => void;
 }
 
@@ -62,11 +64,11 @@ function createOfflineExportRack(): OfflineExportRack {
     oscillator: { type: "triangle" },
     envelope: { attack: 0.02, release: 0.8 },
   }).connect(output);
-  const melodySynth = new Tone.Synth({
+  const melodySynth = new Tone.PolySynth(Tone.Synth, {
     oscillator: { type: "sine" },
     envelope: { attack: 0.01, decay: 0.15, sustain: 0.25, release: 0.3 },
   }).connect(output);
-  const bassSynth = new Tone.MonoSynth({
+  const bassSynth = new Tone.PolySynth(Tone.MonoSynth, {
     oscillator: { type: "square" },
     filter: { Q: 2, type: "lowpass", rolloff: -24 },
     envelope: { attack: 0.02, decay: 0.2, sustain: 0.6, release: 0.4 },
@@ -94,37 +96,25 @@ function scheduleLoopOffline(
 ): void {
   const tempo = loop.settings.tempo;
 
-  loop.chords.forEach((chord) => {
-    rack.chordSynth.triggerAttackRelease(
-      chord.notes,
-      beatToSeconds(chord.duration, tempo),
-      startSeconds + beatToSeconds(chord.time, tempo),
-      0.55,
-    );
-  });
+  for (const event of getPerformanceEvents(loop)) {
+    if (event.layer === "drums" || event.velocity <= 0) {
+      continue;
+    }
 
-  loop.melody.forEach((note) => {
-    rack.melodySynth.triggerAttackRelease(
-      note.note,
-      beatToSeconds(note.duration, tempo),
-      startSeconds + beatToSeconds(note.time, tempo),
-      note.velocity,
+    const synth = event.layer === "chords" ? rack.chordSynth
+      : event.layer === "melody" ? rack.melodySynth
+      : rack.bassSynth;
+    synth.triggerAttackRelease(
+      Tone.Frequency(event.pitch, "midi").toFrequency(),
+      beatToSeconds(event.duration, tempo),
+      startSeconds + beatToSeconds(event.time, tempo),
+      event.velocity,
     );
-  });
-
-  loop.bass.forEach((note) => {
-    rack.bassSynth.triggerAttackRelease(
-      note.note,
-      beatToSeconds(note.duration, tempo),
-      startSeconds + beatToSeconds(note.time, tempo),
-      note.velocity,
-    );
-  });
+  }
 }
 
 async function renderLoopToAudioBuffer(
   loop: GeneratedLoop,
-  volume: number,
   tailSeconds: number,
 ): Promise<RenderedAudioBuffer> {
   const renderDuration = getLoopDurationSeconds(loop) + tailSeconds;
@@ -134,7 +124,7 @@ async function renderLoopToAudioBuffer(
     rack = createOfflineExportRack();
     scheduleLoopOffline(rack, loop, 0);
 
-    setRackVolume(rack.output, volume);
+    setRackVolume(rack.output, EXPORT_GAIN);
     transport.bpm.value = loop.settings.tempo;
     transport.loop = false;
     transport.start(0);
@@ -144,8 +134,8 @@ async function renderLoopToAudioBuffer(
   return buffer;
 }
 
-export async function renderCurrentLoopToAudioBuffer(loop: GeneratedLoop, volume: number): Promise<RenderedAudioBuffer> {
-  return renderLoopToAudioBuffer(loop, volume, EXPORT_TAIL_SECONDS);
+export async function renderCurrentLoopToAudioBuffer(loop: GeneratedLoop): Promise<RenderedAudioBuffer> {
+  return renderLoopToAudioBuffer(loop, EXPORT_TAIL_SECONDS);
 }
 
 function concatRenderedAudioBuffers(buffers: RenderedAudioBuffer[]): RenderedAudioBuffer {
@@ -172,7 +162,7 @@ function concatRenderedAudioBuffers(buffers: RenderedAudioBuffer[]): RenderedAud
   };
 }
 
-export async function renderArrangementToAudioBuffer(savedLoops: SavedLoop[], volume: number): Promise<RenderedAudioBuffer> {
+export async function renderArrangementToAudioBuffer(savedLoops: SavedLoop[]): Promise<RenderedAudioBuffer> {
   if (savedLoops.length === 0) {
     throw new Error("No arrangement loops are available for WAV export.");
   }
@@ -182,7 +172,7 @@ export async function renderArrangementToAudioBuffer(savedLoops: SavedLoop[], vo
   for (let index = 0; index < savedLoops.length; index += 1) {
     const savedLoop = savedLoops[index];
     const tailSeconds = index === savedLoops.length - 1 ? EXPORT_TAIL_SECONDS : 0;
-    const renderedSegment = await renderLoopToAudioBuffer(savedLoop.loop, volume, tailSeconds);
+    const renderedSegment = await renderLoopToAudioBuffer(savedLoop.loop, tailSeconds);
 
     renderedSegments.push(renderedSegment);
   }

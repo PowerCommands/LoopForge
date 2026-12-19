@@ -1,6 +1,18 @@
 # LoopForge
 Create simple loop ideas
 
+## Project documentation
+
+LoopForge 2.0 develops the existing application toward musical idea development and song sketches. Start with the documentation below for the current implementation and development direction.
+
+- [Development instructions](AGENTS.md) – permanent project principles and continuity workflow.
+- [Project status](docs/PROJECT_STATUS.md) – current version, phase, verification and recommended next task.
+- [Product vision](docs/PRODUCT_VISION.md) – intended creative experience and product direction.
+- [Architecture](docs/ARCHITECTURE.md) – current implementation and long-term musical architecture.
+- [Roadmap](docs/ROADMAP.md) – proposed development sequence.
+- [Architectural decisions](docs/decisions/) and [phase records](docs/phases/) – key decisions and completed development work.
+- [Historical assessments](docs/assessments/) and [changelog](CHANGELOG.md) – source references and development history.
+
 ## Run the app
 
 1. Use Node.js 22.24.0 and install the locked dependencies. With nvm, run
@@ -99,3 +111,8 @@ Settings focuses on storage and maintenance. It is where you inspect app data, b
 ### Typical Workflow
 
 A common flow is: generate a loop in Studio, refine it in the Piano Roll, Save when the edit is approved, Add it to the Arrangement, repeat for more sections, then save the full arrangement to Library and continue with lyrics or export.
+
+### Future work
+GPT-6.3 did a research work on how to improve the application, the analyse is stored in analyse-loop-forge2.txt.
+
+See the [evolution assessment reference](docs/assessments/evolution-assessment-2026-12-19.md) for its preservation status and the [LoopForge 2.0 roadmap](docs/ROADMAP.md) for the approved strategic direction.

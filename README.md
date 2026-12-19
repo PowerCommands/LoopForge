@@ -28,7 +28,8 @@ Loop Forge is a small React + TypeScript + Vite app that generates one short loo
 ## Docker
 
 The `build` stage uses `node:22.24.0-alpine` to compile the Vite app.
-The `runtime` stage serves the generated files with `nginx:1.27-alpine`.
+The `runtime` stage serves the generated files with `nginx:1.30.9-alpine3.24-slim`.
+It applies Alpine security updates to the BusyBox packages and zlib.
 Node.js and npm stay in the builder. Keep the Dockerfile and `.nvmrc`
 versions aligned with the Node.js minimum in `package.json` and its lockfile.
 
@@ -38,8 +39,13 @@ To refresh the base images, verify the builder version and rebuild the runtime, 
 docker build --pull --no-cache --target build -t loop-forge:builder .
 docker run --rm loop-forge:builder node --version
 docker build --pull --no-cache --target runtime -t loop-forge:local .
+docker run --rm loop-forge:local nginx -v
 docker run --rm loop-forge:local nginx -t
 ```
+
+With Trivy installed, scan the final image with `trivy image --scanners vuln loop-forge:local`.
+See the [Nginx security review and Ubuntu deployment and rollback instructions](NGINX_SECURITY_UPDATE.md)
+for the verified release archive. Deployment requires separate approval.
 
 Run the container locally on port 8080.
 

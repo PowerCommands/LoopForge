@@ -1,4 +1,4 @@
-﻿import { Note } from "tonal";
+﻿import { Chord, Note } from "tonal";
 import { KEY_OPTIONS } from "./constants";
 import type { ChordEvent, GeneratedLoop, NoteLayerName, TimedNote } from "./types";
 
@@ -262,13 +262,16 @@ export function transposeGeneratedLoop(loop: GeneratedLoop, semitones: number): 
   const chords = loop.chords.map((chord) => {
     const root = transposePitchClass(chord.root, semitones);
     const tones = chord.tones.map((tone) => transposePitchClass(tone, semitones));
+    const symbol = Chord.get(chord.symbol).empty
+      ? `${chord.harmonicFunction ?? root} (${tones.join("-")})`
+      : Chord.transpose(chord.symbol, Note.distance(chord.root, root));
 
     return {
       ...chord,
       root,
       tones,
       bassNote: chord.bassNote + semitones,
-      symbol: chord.harmonicFunction ? `${chord.harmonicFunction} (${tones.join("-")})` : `${root} (${tones.join("-")})`,
+      symbol,
       notes: chord.notes.map(transposeNote),
     };
   });

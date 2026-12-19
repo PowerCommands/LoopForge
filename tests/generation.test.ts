@@ -62,17 +62,19 @@ test("seeded generation reproduces the same idea and independent instrumental st
   assert.equal(performedNotes(drumsOnly).length, 0);
 });
 
-test("seed 41 retains the versioned G-major swing performance fixture", () => {
+test("seed 41 reproduces the engine 3 G-major swing performance fixture", () => {
   const loop = generateLoop({
     ...DEFAULT_SETTINGS, key: "G", scale: "Major", length: 2, mood: "Calm", section: "verse",
     sequence: { ...DEFAULT_SETTINGS.sequence, patternLength: 8, density: "low", style: "legato", groove: "swing" },
   }, 41);
   assert.equal(loop.chords[0].root, "G");
   assert.equal(loop.chords[0].quality, "major");
+  assert.equal(loop.generation?.engineVersion, "3.0.0");
+  assert.equal(loop.chords[1].symbol, "Eb/G");
   assert.equal(loop.chords[0].bassNote, 43);
-  assert.deepEqual(loop.chords[0].notes.map((note) => note.pitch), [67, 71, 62]);
-  assert.deepEqual(loop.melody.slice(0, 4).map((note) => note.pitch), [67, 71, 71, 74]);
-  assert.deepEqual(loop.bass.slice(0, 4).map((note) => note.pitch), [43, 38, 43, 43]);
+  assert.deepEqual(loop.chords[0].notes.map((note) => note.pitch), [55, 59, 62]);
+  assert.deepEqual(loop.melody.slice(0, 4).map((note) => note.pitch), [74, 79, 79, 78]);
+  assert.deepEqual(loop.bass.slice(0, 4).map((note) => note.pitch), [43, 43, 43, 43]);
   closeTo(loop.melody[0].time, 0);
   closeTo(loop.melody[0].duration, (2 / 3) * 0.95);
   closeTo(loop.melody[0].velocity, 0.67);

@@ -2,7 +2,7 @@
 
 The roadmap expresses the approved strategic direction for LoopForge's evolution. The [product vision](PRODUCT_VISION.md) defines the intended creative experience. The [project status](PROJECT_STATUS.md) records current progress and verification.
 
-Phases 00 and 01 are complete. Phase 02 is implemented and technically verified, ready for user listening and DAW evaluation. Phases 03–09 remain planned and require separate authorization.
+Phases 00–02 are complete, with practical user evaluation of Phases 01 and 02. Phase 03 is implemented for local evaluation. Phases 04–09 remain planned and require separate authorization.
 
 ## Phase 00 – Project Governance & Documentation
 
@@ -23,7 +23,7 @@ Establish a reliable and lossless musical foundation.
 
 ## Phase 02 – Playback & Export
 
-**Status:** Implemented and technically verified. See the [phase record](phases/phase-02-playback-and-export.md).
+**Status:** Implemented, technically verified and approved through practical user listening. See the [phase record](phases/phase-02-playback-and-export.md).
 
 Improve audio playback and interoperability.
 
@@ -32,6 +32,8 @@ Improve audio playback and interoperability.
 - MIDI interoperability and export reliability.
 
 ## Phase 03 – Modern Tonal Integration
+
+**Status:** Implemented for local evaluation. See the [phase record](phases/phase-03-modern-tonal-integration.md).
 
 Evaluate and adopt modern Tonal capabilities.
 

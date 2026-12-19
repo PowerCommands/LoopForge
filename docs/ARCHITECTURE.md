@@ -2,7 +2,7 @@
 
 ## Current implementation
 
-Updated for Phase 02, 19 December 2026, from Phase 01 baseline `b8b1d6e`. The application version remains `0.1.0`. See the [Phase 02 record](phases/phase-02-playback-and-export.md) for runtime verification, [ADR 0002](decisions/0002-musical-document-and-timing.md) for the musical document and [ADR 0003](decisions/0003-shared-audio-rendering.md) for the shared sampler.
+Updated for Phase 03, 19 December 2026, from Phase 02 baseline `266b8f1`. The application version remains `0.1.0`. See the [Phase 03 record](phases/phase-03-modern-tonal-integration.md) and [ADR 0004](decisions/0004-shared-harmony-and-voice-leading.md) for generation, [ADR 0002](decisions/0002-musical-document-and-timing.md) for the musical document and [ADR 0003](decisions/0003-shared-audio-rendering.md) for the shared sampler.
 
 ### Technology stack
 
@@ -15,7 +15,7 @@ LoopForge is a client-side React application. Vite builds static assets for a br
 | Vite | `^5.4.11` | 5.4.21 |
 | Vite React plugin | `^4.3.4` | 4.7.0 |
 | Tone.js (still locked, unused by the Phase 02 renderer) | `^15.1.22` | 15.1.22 |
-| Tonal | `^6.4.2` | 6.4.3 |
+| Tonal | `6.20.0` | 6.20.0 |
 | `@tonejs/midi` | `^2.0.28` | 2.0.28 |
 | Tailwind CSS | `^3.4.17` | 3.4.17 |
 | PostCSS / Autoprefixer | `^8.5.8` / `^10.4.27` | 8.5.8 / 10.4.27 |
@@ -40,11 +40,17 @@ Source conventions include functional React components, hooks, typed domain inte
 
 ### Generation engine
 
-[generator.ts](../src/music/generator.ts) builds a two- or four-bar loop in 4/4 time. [types.ts](../src/music/types.ts) and [constants.ts](../src/music/constants.ts) define twelve keys, major/minor scales, tempo (60–180 BPM), six moods, five section profiles, generation layer selection and sequence controls. Tonal supplies scale notes and pitch operations. Application code selects a Roman-degree progression from mood-specific templates and constructs diatonic triads. Chorus repeated attacks share a harmonic span; bridge anticipations have actual two-beat harmonic spans. Melody and bass use one phrase window per bar and look up the active harmony at each onset.
+[generator.ts](../src/music/generator.ts) builds a two- or four-bar loop in 4/4 time. [types.ts](../src/music/types.ts) and [constants.ts](../src/music/constants.ts) define twelve keys, major/minor scales, tempo (60–180 BPM), six moods, five section profiles, generation layer selection and sequence controls.
+
+[harmony.ts](../src/music/harmony.ts) derives a shared, temporary harmonic context from Tonal key and mode data. Mood profiles weight opening degrees, functional transitions, repetition, tonal closure, chord colors, borrowing, inversions and compatible pedals. Tonal constructs chord identities and notes, with selected modal inflections and harmonic minor dominants supplementing the major/minor vocabulary. Chord generation includes simple triads, suspensions, added tones, sevenths and ninths. The chosen harmony is written to the canonical chord spans. A conventional lead-sheet symbol describes the intended root, color and slash bass. Roman degree remains in the historical harmonicFunction field. Bass intent and performed upper-voice inversions are explicit. Chorus attacks share one span and bridge anticipations use two-beat spans.
+
+Chord voicing candidates contain the intended pitch classes and use ascending pitches, register boundaries, bass clearance and spacing costs. Tonal VoiceLeading.path minimizes whole-phrase movement, including the return to the opening chord. Candidate preferences and seeded variation balance common tones, movement and chord spacing.
+
+[partHarmony.ts](../src/music/partHarmony.ts) chooses melody and bass in absolute MIDI pitch from the shared harmonic spans. The generator plans each part's rhythmic triggers in advance so pitch choice can respond to actual upcoming attacks and chord changes. Melody uses phrase contour, local scale inflections, structural chord tones, brief passing tones, anticipations and prepared suspensions with stepwise resolution. Bass anchors the intended bass, uses interval-based supports and approach motion, and respects inversions and pedals. Register and voicing costs give bass, chords and melody room to coexist. Incompatible notes held across a harmonic change release at the boundary.
 
 [sequence.ts](../src/music/sequence.ts) constructs trigger, hold and rest patterns on 8/16-step straight grids or 12/24-step triplet grids. Holds extend the available note gate, and rests stay silent. Later bars vary by evolution and style. [groove.ts](../src/music/groove.ts) defines the common straight, 2:1 eighth-note swing and triplet interpretation used by pitched notes and [drums](../src/lib/generation/drumGenerator.ts). Generator articulation and section offsets are constrained to the actual rhythmic window and section boundaries. Bass generation is monophonic.
 
-[random.ts](../src/music/random.ts) uses a small deterministic integer PRNG with separate layer/revision streams. A new generation gets a fresh seed using browser crypto. Explicit seeds reproduce musical events given the same settings and engine version. Each reroll uses the current composition's harmonic context, stored seed and that layer's next revision; the other layers' events keep their IDs and data. A seed is generation provenance. Saved performed events remain authoritative.
+[random.ts](../src/music/random.ts) uses a small deterministic integer PRNG with separate layer/revision streams. A new generation gets a fresh seed using browser crypto. Explicit seeds reproduce musical events given the same settings and engine version. Each reroll uses the current composition's harmonic context, stored seed and that layer's next revision. The other layers' events keep their IDs and data. Chord rerolls retain the progression and vary the voicing and dynamics so the remaining parts still fit. Earlier seed/revision records survive a layer's transition to engine 3.0.0. Legacy documents without a seed receive a stable ID-derived seed when rerolled. Saved performed events remain authoritative.
 
 ### Musical document and editing
 
@@ -53,7 +59,7 @@ Source conventions include functional React components, hooks, typed domain inte
 | Type | Contents and role |
 | --- | --- |
 | `TimedNote` | Stable ID, absolute MIDI pitch, optional enharmonic spelling, final onset, gate duration and individual velocity. Optional nominal onset, groove and expressive offsets, and articulation preserve generation intent. |
-| `ChordEvent` | Stable harmonic span ID, root pitch class, quality, Roman function where known, symbol, intended bass MIDI pitch, intended chord tones, time, duration and independent performed `TimedNote` records. Actual voicing and inversion follow performed pitches. |
+| `ChordEvent` | Stable harmonic span ID, root pitch class, quality, Roman degree where known, lead-sheet symbol (or legacy label), intended bass MIDI pitch, intended chord tones, time, duration and independent performed `TimedNote` records. Actual upper voicing follows performed pitches, while slash bass indicates the intended bass. |
 | `DrumEvent` | Stable ID, instrument (fixed MIDI mapping), onset, duration, velocity and timing metadata. |
 | `EditableLoop` | Derived piano-roll projection with stable event IDs, MIDI pitch and fractional grid coordinates. It exists for editing and display. |
 
@@ -139,7 +145,7 @@ The cloud integration is optional. Its authorization requires network access, a 
 | Legacy musical loss | Older documents may already have flattened dynamics, changed roots, or out-of-bound events. Migration preserves stored evidence; missing original performance cannot be recovered. |
 | Audio boundaries and resources | A loop file matches steady repetition. Live playback starts without previous tails. One-shots have finite length and extreme pitches need substantial transposition. Browser memory, audio scheduling under heavy load and output-device processing can affect results. |
 | Output format limits | MIDI has finite timing and velocity resolution. Overlapping identical pitches have distinct voice tracks, with channel sharing when necessary for General MIDI drums or when spare channels are exhausted. The canonical document retains original event precision. |
-| Musical development | Existing progression templates remain triad-based. Dedicated voice leading, real instrumental interaction, persistent motifs and song development remain Phases 03, 05–07. |
+| Musical development | Phase 03 introduces functional harmony, modal color and harmonic interaction. Meter, major/minor controls and two-/four-bar generation remain the current limits. Persistent motif identity, groove interaction and automatic song development remain Phases 05–07. |
 | Creative workflow | Undo/redo history is session-local. Persistent candidate browsing, comparison, locks and advanced variations remain Phase 04. |
 | Verification | `npm test` uses the supported Node built-in test runner with a small local module-resolution hook. `npm run test:audio` compares a real-time Chrome AudioWorklet capture against decoded WAV output. Human listening and DAW evaluation remain essential. |
 
@@ -172,6 +178,6 @@ Canonical musical events
 
 ## Planned improvements and experimental possibilities
 
-Phase 01 established the musical document and Phase 02 aligned playback and audio export. Later phases will evaluate modern Tonal capabilities, non-destructive variation, groove intelligence, motif and song-sketch development, and musical input and interoperability. See the [roadmap](ROADMAP.md).
+Phase 01 established the musical document, Phase 02 aligned playback and audio export, and Phase 03 developed harmonic generation using modern Tonal capabilities. Later phases will develop non-destructive variation, groove intelligence, motif and song-sketch development, and musical input and interoperability. See the [roadmap](ROADMAP.md).
 
 Experimental composition possibilities include constrained Markov processes, candidate ranking, local machine-learning inference and preference-based generation. These are research candidates whose adoption depends on demonstrated creative benefits. The application currently generates music using rule-based and probabilistic code. AI integrations remain optional.

@@ -20,7 +20,7 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "tailwind-merge": "^3.5.0",
-    "tonal": "^6.4.2",
+    "tonal": "6.20.0",
     "tone": "^15.1.22"
   },
   "devDependencies": {

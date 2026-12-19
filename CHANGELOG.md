@@ -4,6 +4,16 @@ Development changes and their relevant verification are recorded here. See [proj
 
 ## Unreleased – LoopForge 2.0 development cycle
 
+### 2026-12-19 – Phase 03
+
+- Upgraded Tonal from 6.4.3 to 6.20.0, adopting contextual key and mode harmony, chord construction and whole-phrase voice leading.
+- Replaced the triad templates with mood-weighted harmonic motion, selected modal borrowing, chord colors, inversion and pedal choices. Chords display lead-sheet names.
+- Improved harmonic relationships among melody, bass and chord voicings. Melody follows absolute-pitch contour and stepwise tension resolution. Bass follows intended anchors, support tones and approaches.
+- Preserved schema 2 documents, deterministic generation and independent layer revisions. Chord rerolls retain harmonic intent and explore alternate voicings and dynamics.
+- Passed 42 Node tests, the production build, isolated production-browser workflow checks and all nine live/WAV comparisons (460 matched attacks). Production dependency audit reported zero known vulnerabilities.
+
+See the [Phase 03 report](docs/phases/phase-03-modern-tonal-integration.md) for measurements and practical listening scenarios.
+
 ### 2026-12-19 – Phase 02
 
 - Unified playback and WAV around one Web Audio sampler, including drums, expressive timing, overlapping notes and arrangement tempo changes.

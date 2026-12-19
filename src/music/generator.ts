@@ -1,6 +1,8 @@
-import { Note, Scale } from "tonal";
+import { Note } from "tonal";
 import { generateDrumPattern } from "../lib/generation/drumGenerator";
 import { applyGrooveToBeat, getRhythmicStepCount } from "./groove";
+import { buildProgression, getHarmonicContext } from "./harmony";
+import { chooseBassPitch, chooseMelodyPitch } from "./partHarmony";
 import { createGenerationSeed, createRandomStream, GENERATION_ENGINE_VERSION, type RandomSource } from "./random";
 import { createBaseSequencePattern, createPatternForBar, getPatternStepDuration, getSequenceWindows, type SequenceWindow } from "./sequence";
 import type {
@@ -10,49 +12,15 @@ import type {
   LayerToggles,
   LoopSettings,
   Mood,
-  ScaleType,
   Section,
   SequenceEvolution,
   TimedNote,
 } from "./types";
 
-type RomanDegree =
-  | "I"
-  | "ii"
-  | "iii"
-  | "IV"
-  | "V"
-  | "vi"
-  | "vii"
-  | "i"
-  | "III"
-  | "iv"
-  | "v"
-  | "VI"
-  | "VII";
-
-interface DegreeChord {
-  roman: RomanDegree;
-  root: string;
-  triad: string[];
-}
-
-interface ProgressionTemplate {
-  name: string;
-  degrees: RomanDegree[];
-}
-
 interface MoodProfile {
-  chordFamily: "standard" | "dark" | "bright" | "sparse" | "intense" | "calm";
   melodyStepwiseChance: number;
   melodyVelocity: number;
-  melodyOctaves: number[];
   bassVelocity: number;
-}
-
-interface BassTarget {
-  note: string;
-  octave: number;
 }
 
 interface SequenceRenderWindow extends SequenceWindow {
@@ -72,7 +40,6 @@ interface EvolutionBarContext {
 interface SectionProfile {
   melodyDensityMultiplier: number;
   bassDensityMultiplier: number;
-  chordDensityMultiplier: number;
   contourChangeMultiplier: number;
   contourMotionLimit: number;
   rhythmOffsetBeats: number;
@@ -83,123 +50,38 @@ interface SectionProfile {
   repetitionChance: number;
   melodicHoldChance: number;
   repeatPitchChance: number;
-  wideRangeChance: number;
   bassPassingChanceMultiplier: number;
-  chordStyle: "baseline" | "held" | "driving" | "anticipation";
 }
-
-const MAJOR_DEGREE_ORDER: RomanDegree[] = ["I", "ii", "iii", "IV", "V", "vi", "vii"];
-const MINOR_DEGREE_ORDER: RomanDegree[] = ["i", "ii", "III", "iv", "v", "VI", "VII"];
-
-const MAJOR_TEMPLATES: Record<"standard" | "dark" | "bright" | "sparse" | "intense" | "calm", ProgressionTemplate[]> = {
-  standard: [
-    { name: "I-V-vi-IV", degrees: ["I", "V", "vi", "IV"] },
-    { name: "I-IV-V-I", degrees: ["I", "IV", "V", "I"] },
-    { name: "vi-IV-I-V", degrees: ["vi", "IV", "I", "V"] },
-    { name: "I-vi-IV-V", degrees: ["I", "vi", "IV", "V"] },
-  ],
-  dark: [
-    { name: "vi-IV-I-V", degrees: ["vi", "IV", "I", "V"] },
-    { name: "vi-ii-IV-V", degrees: ["vi", "ii", "IV", "V"] },
-    { name: "I-vi-IV-V", degrees: ["I", "vi", "IV", "V"] },
-  ],
-  bright: [
-    { name: "I-IV-V-I", degrees: ["I", "IV", "V", "I"] },
-    { name: "I-V-vi-IV", degrees: ["I", "V", "vi", "IV"] },
-    { name: "I-V-IV-I", degrees: ["I", "V", "IV", "I"] },
-  ],
-  sparse: [
-    { name: "I-I-IV-IV", degrees: ["I", "I", "IV", "IV"] },
-    { name: "I-V-I-V", degrees: ["I", "V", "I", "V"] },
-    { name: "I-IV-I-IV", degrees: ["I", "IV", "I", "IV"] },
-  ],
-  intense: [
-    { name: "I-V-vi-IV", degrees: ["I", "V", "vi", "IV"] },
-    { name: "I-V-IV-I", degrees: ["I", "V", "IV", "I"] },
-    { name: "I-IV-V-I", degrees: ["I", "IV", "V", "I"] },
-  ],
-  calm: [
-    { name: "I-I-IV-IV", degrees: ["I", "I", "IV", "IV"] },
-    { name: "I-vi-IV-I", degrees: ["I", "vi", "IV", "I"] },
-    { name: "I-IV-I-I", degrees: ["I", "IV", "I", "I"] },
-  ],
-};
-
-const MINOR_TEMPLATES: Record<"standard" | "dark" | "bright" | "sparse" | "intense" | "calm", ProgressionTemplate[]> = {
-  standard: [
-    { name: "i-VI-III-VII", degrees: ["i", "VI", "III", "VII"] },
-    { name: "i-iv-v-i", degrees: ["i", "iv", "v", "i"] },
-    { name: "i-VII-VI-VII", degrees: ["i", "VII", "VI", "VII"] },
-    { name: "i-VI-VII-i", degrees: ["i", "VI", "VII", "i"] },
-  ],
-  dark: [
-    { name: "i-VI-III-VII", degrees: ["i", "VI", "III", "VII"] },
-    { name: "i-VII-VI-VII", degrees: ["i", "VII", "VI", "VII"] },
-    { name: "i-iv-v-i", degrees: ["i", "iv", "v", "i"] },
-  ],
-  bright: [
-    { name: "i-iv-v-i", degrees: ["i", "iv", "v", "i"] },
-    { name: "i-VI-VII-i", degrees: ["i", "VI", "VII", "i"] },
-    { name: "i-VII-VI-VII", degrees: ["i", "VII", "VI", "VII"] },
-  ],
-  sparse: [
-    { name: "i-i-VII-VII", degrees: ["i", "i", "VII", "VII"] },
-    { name: "i-VI-i-VI", degrees: ["i", "VI", "i", "VI"] },
-    { name: "i-v-i-v", degrees: ["i", "v", "i", "v"] },
-  ],
-  intense: [
-    { name: "i-iv-v-i", degrees: ["i", "iv", "v", "i"] },
-    { name: "i-VI-VII-i", degrees: ["i", "VI", "VII", "i"] },
-    { name: "i-VII-VI-VII", degrees: ["i", "VII", "VI", "VII"] },
-  ],
-  calm: [
-    { name: "i-i-VI-VI", degrees: ["i", "i", "VI", "VI"] },
-    { name: "i-VI-i-i", degrees: ["i", "VI", "i", "i"] },
-    { name: "i-VII-i-VII", degrees: ["i", "VII", "i", "VII"] },
-  ],
-};
 
 const MOOD_PROFILES: Record<Mood, MoodProfile> = {
   Balanced: {
-    chordFamily: "standard",
     melodyStepwiseChance: 0.65,
     melodyVelocity: 0.76,
-    melodyOctaves: [4, 4, 5, 5],
     bassVelocity: 0.86,
   },
   Dark: {
-    chordFamily: "dark",
     melodyStepwiseChance: 0.82,
     melodyVelocity: 0.7,
-    melodyOctaves: [4, 4, 4, 5],
     bassVelocity: 0.8,
   },
   Bright: {
-    chordFamily: "bright",
     melodyStepwiseChance: 0.42,
     melodyVelocity: 0.82,
-    melodyOctaves: [4, 5, 5, 5],
     bassVelocity: 0.88,
   },
   Sparse: {
-    chordFamily: "sparse",
     melodyStepwiseChance: 0.85,
     melodyVelocity: 0.62,
-    melodyOctaves: [4, 4, 5],
     bassVelocity: 0.72,
   },
   Intense: {
-    chordFamily: "intense",
     melodyStepwiseChance: 0.35,
     melodyVelocity: 0.84,
-    melodyOctaves: [4, 5, 5, 5],
     bassVelocity: 0.9,
   },
   Calm: {
-    chordFamily: "calm",
     melodyStepwiseChance: 0.9,
     melodyVelocity: 0.6,
-    melodyOctaves: [4, 4, 4, 5],
     bassVelocity: 0.7,
   },
 };
@@ -224,7 +106,6 @@ const SECTION_PROFILES: Record<Section, SectionProfile> = {
   intro: {
     melodyDensityMultiplier: 0.72,
     bassDensityMultiplier: 0.8,
-    chordDensityMultiplier: 0.8,
     contourChangeMultiplier: 0.7,
     contourMotionLimit: 2,
     rhythmOffsetBeats: 0,
@@ -235,14 +116,11 @@ const SECTION_PROFILES: Record<Section, SectionProfile> = {
     repetitionChance: 0.32,
     melodicHoldChance: 0.18,
     repeatPitchChance: 0.12,
-    wideRangeChance: 0.08,
     bassPassingChanceMultiplier: 0.65,
-    chordStyle: "held",
   },
   verse: {
     melodyDensityMultiplier: 1,
     bassDensityMultiplier: 1,
-    chordDensityMultiplier: 1,
     contourChangeMultiplier: 1,
     contourMotionLimit: 4,
     rhythmOffsetBeats: 0,
@@ -253,14 +131,11 @@ const SECTION_PROFILES: Record<Section, SectionProfile> = {
     repetitionChance: 0,
     melodicHoldChance: 0,
     repeatPitchChance: 0,
-    wideRangeChance: 0,
     bassPassingChanceMultiplier: 1,
-    chordStyle: "baseline",
   },
   chorus: {
     melodyDensityMultiplier: 1.2,
     bassDensityMultiplier: 1.12,
-    chordDensityMultiplier: 1.18,
     contourChangeMultiplier: 1.08,
     contourMotionLimit: 5,
     rhythmOffsetBeats: 0.125,
@@ -271,14 +146,11 @@ const SECTION_PROFILES: Record<Section, SectionProfile> = {
     repetitionChance: 0.22,
     melodicHoldChance: 0,
     repeatPitchChance: 0.18,
-    wideRangeChance: 0.3,
     bassPassingChanceMultiplier: 1.15,
-    chordStyle: "driving",
   },
   bridge: {
     melodyDensityMultiplier: 1.08,
     bassDensityMultiplier: 1.02,
-    chordDensityMultiplier: 1.08,
     contourChangeMultiplier: 1.28,
     contourMotionLimit: 5,
     rhythmOffsetBeats: 0.25,
@@ -289,14 +161,11 @@ const SECTION_PROFILES: Record<Section, SectionProfile> = {
     repetitionChance: 0.08,
     melodicHoldChance: 0,
     repeatPitchChance: 0.06,
-    wideRangeChance: 0.35,
     bassPassingChanceMultiplier: 1.2,
-    chordStyle: "anticipation",
   },
   outro: {
     melodyDensityMultiplier: 0.68,
     bassDensityMultiplier: 0.72,
-    chordDensityMultiplier: 0.78,
     contourChangeMultiplier: 0.65,
     contourMotionLimit: 2,
     rhythmOffsetBeats: 0,
@@ -307,9 +176,7 @@ const SECTION_PROFILES: Record<Section, SectionProfile> = {
     repetitionChance: 0.26,
     melodicHoldChance: 0.24,
     repeatPitchChance: 0.1,
-    wideRangeChance: 0.06,
     bassPassingChanceMultiplier: 0.6,
-    chordStyle: "held",
   },
 };
 
@@ -330,9 +197,9 @@ export function generateLoop(settings: LoopSettings, seed = createGenerationSeed
   const id = `loop-${generation.seed}`;
   const profile = MOOD_PROFILES[settings.mood];
   const sectionProfile = getSectionProfile(settings.section);
-  const scaleNotes = getScaleNotes(settings.key, settings.scale);
-  const degreeChords = getDegreeChords(scaleNotes, settings.scale);
-  const progression = buildProgression(degreeChords, settings, createRandomStream(seed, "chords"), getEventPrefix(id, "chords", 0));
+  const context = getHarmonicContext(settings);
+  const scaleNotes = context.scaleNotes;
+  const progression = buildProgression(context, settings, createRandomStream(seed, "chords"), getEventPrefix(id, "chords", 0));
 
   return {
     schemaVersion: 2,
@@ -343,10 +210,10 @@ export function generateLoop(settings: LoopSettings, seed = createGenerationSeed
     generation,
     chords: settings.layers.chords ? progression : progression.map((chord) => ({ ...chord, notes: [] })),
     melody: settings.layers.melody
-      ? buildMelody(progression, scaleNotes, settings, profile, sectionProfile, createRandomStream(seed, "melody"), getEventPrefix(id, "melody", 0))
+      ? buildPart("melody", progression, scaleNotes, settings, profile, sectionProfile, createRandomStream(seed, "melody"), getEventPrefix(id, "melody", 0))
       : [],
     bass: settings.layers.bass
-      ? buildBass(progression, scaleNotes, settings, profile, sectionProfile, createRandomStream(seed, "bass"), getEventPrefix(id, "bass", 0))
+      ? buildPart("bass", progression, scaleNotes, settings, profile, sectionProfile, createRandomStream(seed, "bass"), getEventPrefix(id, "bass", 0))
       : [],
     drums: settings.layers.drums
       ? generateDrumPattern(settings, createRandomStream(seed, "drums"), getEventPrefix(id, "drums", 0))
@@ -358,11 +225,13 @@ export function rerollGeneratedLoopLayer(existingLoop: GeneratedLoop, _settings:
   // Regenerate within the existing idea's musical context. The Studio controls
   // can hold different settings for the next full generation operation.
   const settings = { ...existingLoop.settings, layers: { ...existingLoop.settings.layers, [layer]: true } };
-  const previousGeneration = existingLoop.generation?.engineVersion === GENERATION_ENGINE_VERSION
-    ? existingLoop.generation
-    : createGenerationMetadata(createGenerationSeed());
+  // Preserve the saved seed and revision history when an older engine's
+  // document receives a new layer. Legacy loops have a stable ID-based seed.
+  const previousGeneration = existingLoop.generation
+    ?? createGenerationMetadata(Math.floor(createRandomStream(0, existingLoop.id)() * 0x100000000));
   const generation = {
     ...previousGeneration,
+    engineVersion: GENERATION_ENGINE_VERSION,
     layerRevisions: {
       ...previousGeneration.layerRevisions,
       [layer]: previousGeneration.layerRevisions[layer] + 1,
@@ -379,22 +248,22 @@ export function rerollGeneratedLoopLayer(existingLoop: GeneratedLoop, _settings:
 
   const profile = MOOD_PROFILES[settings.mood];
   const sectionProfile = getSectionProfile(settings.section);
-  const scaleNotes = getScaleNotes(settings.key, settings.scale);
-  const degreeChords = getDegreeChords(scaleNotes, settings.scale);
+  const context = getHarmonicContext(settings);
+  const scaleNotes = context.scaleNotes;
 
   if (layer === "chords") {
-    return { ...result, chords: buildProgression(degreeChords, settings, random, prefix) };
+    return { ...result, chords: buildProgression(context, settings, random, prefix, existingLoop.chords) };
   }
 
   // Old saved ideas may have no harmonic spans. Derive a plan reproducibly for
   // the new layer without changing any saved performed chord notes.
   const progression = existingLoop.chords.length > 0
     ? existingLoop.chords
-    : buildProgression(degreeChords, settings, createRandomStream(generation.seed, "chords"), getEventPrefix(existingLoop.id, "chords", 0));
+    : buildProgression(context, settings, createRandomStream(generation.seed, "chords"), getEventPrefix(existingLoop.id, "chords", 0));
 
   return layer === "melody"
-    ? { ...result, melody: buildMelody(progression, scaleNotes, settings, profile, sectionProfile, random, prefix) }
-    : { ...result, bass: buildBass(progression, scaleNotes, settings, profile, sectionProfile, random, prefix) };
+    ? { ...result, melody: buildPart("melody", progression, scaleNotes, settings, profile, sectionProfile, random, prefix) }
+    : { ...result, bass: buildPart("bass", progression, scaleNotes, settings, profile, sectionProfile, random, prefix) };
 }
 
 function getSectionProfile(section: Section): SectionProfile {
@@ -447,110 +316,6 @@ function reshapeWindowsByDensity(windows: SequenceWindow[], densityMultiplier: n
   return expanded.sort((left, right) => left.startBeat - right.startBeat);
 }
 
-function getScaleNotes(key: string, scale: ScaleType): string[] {
-  const scaleName = `${key} ${scale.toLowerCase()}`;
-  const notes = Scale.get(scaleName).notes;
-
-  if (notes.length !== 7) {
-    return Scale.get("C major").notes;
-  }
-
-  return notes;
-}
-
-function getChordQuality(chord: DegreeChord): string {
-  const root = Note.chroma(chord.root) ?? 0;
-  const third = ((Note.chroma(chord.triad[1]) ?? root) - root + 12) % 12;
-  const fifth = ((Note.chroma(chord.triad[2]) ?? root) - root + 12) % 12;
-  if (fifth === 6 && third === 3) return "diminished";
-  if (fifth === 7 && third === 3) return "minor";
-  if (fifth === 7 && third === 4) return "major";
-  return "unknown";
-}
-
-function buildProgression(
-  degreeChords: DegreeChord[],
-  settings: LoopSettings,
-  random: RandomSource,
-  eventPrefix: string,
-): ChordEvent[] {
-  const template = pickTemplate(settings.scale, settings.mood, random);
-  const degreeSequence = settings.length === 2 ? compressTemplate(template.degrees) : template.degrees;
-  const chords = degreeSequence.map((roman) => degreeChords.find((entry) => entry.roman === roman) ?? degreeChords[0]);
-  const chordStyle = getSectionProfile(settings.section).chordStyle;
-
-  function createSpan(chord: DegreeChord, bar: number, time: number, duration: number): ChordEvent {
-    const id = `${eventPrefix}-span-${bar}-${time}`;
-    const bassTarget = createBassTarget(chord.root, "root", settings.sequence.register);
-    const attackDuration = chordStyle === "driving" ? 2 : duration;
-    const attackTimes = chordStyle === "driving" ? [time, time + 2] : [time];
-
-    return {
-      id,
-      symbol: `${chord.roman} (${chord.triad.join("-")})`,
-      root: chord.root,
-      quality: getChordQuality(chord),
-      harmonicFunction: chord.roman,
-      bassNote: Note.midi(`${bassTarget.note}${bassTarget.octave}`) ?? 36,
-      tones: [...chord.triad],
-      bar,
-      time,
-      duration,
-      notes: attackTimes.flatMap((attackTime, attackIndex) => chord.triad.map((tone, noteIndex) => ({
-        id: `${id}-${attackIndex}-${noteIndex}`,
-        pitch: Note.midi(`${tone}4`) ?? 60,
-        note: `${tone}4`,
-        time: attackTime,
-        duration: attackDuration,
-        velocity: 0.55,
-        nominalTime: attackTime,
-        grooveOffset: 0,
-        expressiveOffset: 0,
-        articulation: "sustain",
-      }))),
-    };
-  }
-
-  return chords.flatMap((chord, bar) => {
-    const time = bar * 4;
-    const nextChord = chords[bar + 1];
-    return chordStyle === "anticipation" && nextChord
-      ? [createSpan(chord, bar, time, 2), createSpan(nextChord, bar, time + 2, 2)]
-      : [createSpan(chord, bar, time, 4)];
-  });
-}
-
-function getDegreeChords(scaleNotes: string[], scale: ScaleType): DegreeChord[] {
-  const degreeOrder = scale === "Major" ? MAJOR_DEGREE_ORDER : MINOR_DEGREE_ORDER;
-
-  return degreeOrder.map((roman, index) => ({
-    roman,
-    root: scaleNotes[index],
-    triad: [
-      scaleNotes[index],
-      scaleNotes[(index + 2) % scaleNotes.length],
-      scaleNotes[(index + 4) % scaleNotes.length],
-    ],
-  }));
-}
-
-function pickTemplate(scale: ScaleType, mood: Mood, random: RandomSource): ProgressionTemplate {
-  const templates = scale === "Major" ? MAJOR_TEMPLATES : MINOR_TEMPLATES;
-  const profile = MOOD_PROFILES[mood];
-
-  return pickRandom(templates[profile.chordFamily], random);
-}
-
-function compressTemplate(degrees: RomanDegree[]): RomanDegree[] {
-  const uniqueMotion = degrees[0] === degrees[2] && degrees[1] === degrees[3];
-
-  if (uniqueMotion) {
-    return [degrees[0], degrees[1]];
-  }
-
-  return [degrees[0], degrees[2]];
-}
-
 function getHarmonyAtTime(progression: ChordEvent[], time: number): ChordEvent {
   // Legacy documents can contain overlapping chord attacks and empty spaces.
   // For a new phrase, the most recent harmonic entry supplies the context.
@@ -563,7 +328,7 @@ function getHarmonyAtTime(progression: ChordEvent[], time: number): ChordEvent {
 
 function createPerformedNote(
   id: string,
-  note: string,
+  pitch: number,
   window: SequenceRenderWindow,
   durationMultiplier: number,
   velocity: number,
@@ -571,8 +336,8 @@ function createPerformedNote(
 ): TimedNote {
   return {
     id,
-    note,
-    pitch: Note.midi(note) ?? 60,
+    note: Note.fromMidi(pitch),
+    pitch,
     time: window.time,
     duration: Math.min(window.duration * durationMultiplier, window.endTime - window.time),
     velocity,
@@ -583,121 +348,101 @@ function createPerformedNote(
   };
 }
 
-function buildMelody(
-  progression: ChordEvent[],
-  scaleNotes: string[],
-  settings: LoopSettings,
-  profile: MoodProfile,
-  sectionProfile: SectionProfile,
-  random: RandomSource,
-  eventPrefix: string,
-): TimedNote[] {
-  const melody: TimedNote[] = [];
-  const basePattern = createBaseSequencePattern("melody", settings.sequence, random);
-  const totalBars = settings.length;
-  const baseWindowCount = getBaseWindowCount(basePattern);
-  const motifContour = createMelodyContour(Math.max(1, baseWindowCount), settings, profile, sectionProfile, random);
-  const harmony = [...progression].sort((left, right) => left.time - right.time);
-  let previousPitchClass: string | null = null;
-
-  for (let barIndex = 0; barIndex < totalBars; barIndex += 1) {
-    const evolutionContext: EvolutionBarContext = { barIndex, totalBars, evolution: settings.sequence.evolution };
-    const pattern = createPatternForBar(basePattern, "melody", settings.sequence, barIndex, totalBars, random);
-    const rhythmicWindows = reshapeWindowsByDensity(getSequenceWindows(pattern), sectionProfile.melodyDensityMultiplier);
-    const windows = evolveMelodyWindows(
-      renderSequenceWindows(rhythmicWindows, barIndex, "melody", settings),
-      settings,
-      evolutionContext,
-      sectionProfile,
-    );
-    const contour = evolveMelodyContour(motifContour, windows.length, settings, evolutionContext, sectionProfile, random);
-
-    windows.forEach((window, noteIndex) => {
-      const chord = getHarmonyAtTime(harmony, window.time);
-      const beatInBar = window.time - barIndex * 4;
-      const note = chooseMelodyNote(
-        chord,
-        scaleNotes,
-        previousPitchClass,
-        contour[noteIndex] ?? 0,
-        noteIndex,
-        windows.length,
-        isStrongAccent(beatInBar),
-        settings,
-        profile,
-        evolutionContext,
-        sectionProfile,
-        random,
-      );
-      previousPitchClass = Note.pitchClass(note);
-      melody.push(createPerformedNote(
-        `${eventPrefix}-${barIndex}-${noteIndex}`, note, window,
-        sectionProfile.melodyDurationMultiplier,
-        chooseMelodyVelocity(beatInBar, noteIndex, settings, profile, evolutionContext, sectionProfile),
-        settings.sequence.style,
-      ));
-    });
-  }
-
-  return melody;
+interface PlannedNote {
+  window: SequenceRenderWindow;
+  context: EvolutionBarContext;
+  noteIndex: number;
+  contourMotion: number;
 }
 
-function buildBass(
+function planPart(
+  layer: "melody" | "bass",
+  settings: LoopSettings,
+  profile: MoodProfile,
+  sectionProfile: SectionProfile,
+  random: RandomSource,
+): PlannedNote[] {
+  const basePattern = createBaseSequencePattern(layer, settings.sequence, random);
+  const totalBars = settings.length;
+  const motifContour = layer === "melody"
+    ? createMelodyContour(Math.max(1, getBaseWindowCount(basePattern)), settings, profile, sectionProfile, random)
+    : [];
+  const densityMultiplier = layer === "melody" ? sectionProfile.melodyDensityMultiplier : sectionProfile.bassDensityMultiplier;
+  const evolveWindows = layer === "melody" ? evolveMelodyWindows : evolveBassWindows;
+  const planned: PlannedNote[] = [];
+
+  for (let barIndex = 0; barIndex < totalBars; barIndex += 1) {
+    const context: EvolutionBarContext = { barIndex, totalBars, evolution: settings.sequence.evolution };
+    const pattern = createPatternForBar(basePattern, layer, settings.sequence, barIndex, totalBars, random);
+    const rhythmicWindows = reshapeWindowsByDensity(getSequenceWindows(pattern), densityMultiplier);
+    const windows = evolveWindows(renderSequenceWindows(rhythmicWindows, barIndex, layer, settings), settings, context, sectionProfile);
+    const contour = layer === "melody"
+      ? evolveMelodyContour(motifContour, windows.length, settings, context, sectionProfile, random)
+      : [];
+
+    windows.forEach((window, noteIndex) => {
+      planned.push({ window, context, noteIndex, contourMotion: contour[noteIndex] ?? 0 });
+    });
+  }
+
+  return planned;
+}
+
+function buildPart(
+  layer: "melody" | "bass",
   progression: ChordEvent[],
-  scaleNotes: string[],
+  scaleNotes: readonly string[],
   settings: LoopSettings,
   profile: MoodProfile,
   sectionProfile: SectionProfile,
   random: RandomSource,
   eventPrefix: string,
 ): TimedNote[] {
-  const bass: TimedNote[] = [];
-  const basePattern = createBaseSequencePattern("bass", settings.sequence, random);
-  const totalBars = settings.length;
+  const planned = planPart(layer, settings, profile, sectionProfile, random);
   const harmony = [...progression].sort((left, right) => left.time - right.time);
+  const harmonies = planned.map(({ window }) => getHarmonyAtTime(harmony, window.time));
+  const notes: TimedNote[] = [];
+  const durationMultiplier = layer === "melody" ? sectionProfile.melodyDurationMultiplier : sectionProfile.bassDurationMultiplier;
 
-  for (let barIndex = 0; barIndex < totalBars; barIndex += 1) {
-    const evolutionContext: EvolutionBarContext = { barIndex, totalBars, evolution: settings.sequence.evolution };
-    const pattern = createPatternForBar(basePattern, "bass", settings.sequence, barIndex, totalBars, random);
-    const rhythmicWindows = reshapeWindowsByDensity(getSequenceWindows(pattern), sectionProfile.bassDensityMultiplier);
-    const windows = evolveBassWindows(
-      renderSequenceWindows(rhythmicWindows, barIndex, "bass", settings),
-      settings,
-      evolutionContext,
-      sectionProfile,
+  planned.forEach(({ window, context, noteIndex, contourMotion }, index) => {
+    const chord = harmonies[index];
+    const previousChord = harmonies[index - 1];
+    const nextChord = harmonies[(index + 1) % planned.length];
+    const followingChord = harmony.find((span) => span.time > window.time);
+    const nextTime = planned[index + 1]?.window.time ?? planned[0].window.time + settings.length * 4;
+    const beatInBar = window.nominalTime - context.barIndex * 4;
+    const pitchContext = {
+      chord, previousChord, nextChord, followingChord, scaleNotes, settings,
+      previousPitch: notes[index - 1]?.pitch,
+      noteIndex, time: window.time,
+      duration: Math.min(window.duration * durationMultiplier, window.endTime - window.time),
+      nextTime,
+      strongAccent: isStrongAccent(beatInBar),
+      firstInHarmony: previousChord !== chord || noteIndex === 0,
+      lastInHarmony: nextChord !== chord || index === planned.length - 1,
+    };
+    const pitch = layer === "melody"
+      ? chooseMelodyPitch({ ...pitchContext, contourMotion, repeatPitchChance: sectionProfile.repeatPitchChance }, random)
+      : chooseBassPitch({ ...pitchContext, passingChanceMultiplier: sectionProfile.bassPassingChanceMultiplier }, random);
+    const velocity = layer === "melody"
+      ? chooseMelodyVelocity(beatInBar, noteIndex, settings, profile, context, sectionProfile)
+      : chooseBassVelocity(beatInBar, noteIndex, profile, settings, context, sectionProfile);
+    const note = createPerformedNote(
+      `${eventPrefix}-${context.barIndex}-${noteIndex}`, pitch,
+      window, durationMultiplier, velocity, settings.sequence.style,
     );
-    const windowHarmonies = windows.map((window) => getHarmonyAtTime(harmony, window.time));
+    // A held trigger may straddle a bridge anticipation. Keep common tones
+    // and intended pedals sounding, but release incompatible old harmony.
+    const incompatibleChange = harmony.find((span) =>
+      span.time > note.time && span.time < note.time + note.duration
+      && !span.tones.some((tone) => Note.chroma(tone) === pitch % 12)
+      && !(layer === "bass" && span.bassNote % 12 === pitch % 12),
+    );
+    if (incompatibleChange) note.duration = incompatibleChange.time - note.time;
+    notes.push(note);
+  });
 
-    windows.forEach((window, noteIndex) => {
-      const chord = windowHarmonies[noteIndex];
-      const nextChord = harmony[(harmony.indexOf(chord) + 1) % harmony.length] ?? chord;
-      const isFirstInHarmony = noteIndex === 0 || windowHarmonies[noteIndex - 1] !== chord;
-      const isLastInHarmony = noteIndex === windows.length - 1 || windowHarmonies[noteIndex + 1] !== chord;
-      const beatInBar = window.time - barIndex * 4;
-      const target = chooseBassTarget(
-        chord,
-        nextChord,
-        scaleNotes,
-        noteIndex,
-        windows.length,
-        beatInBar,
-        settings,
-        evolutionContext,
-        sectionProfile,
-        isFirstInHarmony,
-        isLastInHarmony,
-        random,
-      );
-      bass.push(createPerformedNote(
-        `${eventPrefix}-${barIndex}-${noteIndex}`, `${target.note}${target.octave}`, window,
-        sectionProfile.bassDurationMultiplier,
-        chooseBassVelocity(beatInBar, noteIndex, profile, settings, evolutionContext, sectionProfile),
-        settings.sequence.style,
-      ));
-    });
-  }
-
-  return bass;
+  return notes;
 }
 
 function createMelodyContour(
@@ -935,98 +680,6 @@ function clampContourMotion(value: number, limit = 4): number {
   return Math.max(-limit, Math.min(limit, value));
 }
 
-function chooseMelodyNote(
-  chord: ChordEvent,
-  scaleNotes: string[],
-  previousPitchClass: string | null,
-  contourMotion: number,
-  noteIndex: number,
-  windowCount: number,
-  isStrongAccent: boolean,
-  settings: LoopSettings,
-  profile: MoodProfile,
-  context: EvolutionBarContext,
-  sectionProfile: SectionProfile,
-  random: RandomSource,
-): string {
-  const chordTones = chord.tones;
-
-  if (settings.sequence.style === "arp-like") {
-    const arpTone = chordTones[noteIndex % chordTones.length] ?? chordTones[0] ?? scaleNotes[0];
-    const resolvedArpTone = isStrongAccent ? arpTone : keepScaleTone(arpTone, scaleNotes);
-    return `${resolvedArpTone}${chooseMelodyOctave(noteIndex, chord.bar, contourMotion, settings, profile, sectionProfile, random)}`;
-  }
-
-  if (
-    previousPitchClass &&
-    ((settings.sequence.style === "pulsing" && noteIndex % 2 === 1 && random() < 0.7) ||
-      random() < sectionProfile.repeatPitchChance)
-  ) {
-    const repeatedPitchClass = isStrongAccent
-      ? resolveChordToneTarget(previousPitchClass, chordTones, scaleNotes)
-      : previousPitchClass;
-    return `${repeatedPitchClass}${chooseMelodyOctave(noteIndex, chord.bar, 0, settings, profile, sectionProfile, random)}`;
-  }
-
-  const previousIndex = previousPitchClass ? scaleNotes.indexOf(previousPitchClass) : -1;
-  const seedIndex = previousIndex >= 0 ? previousIndex : scaleNotes.indexOf(chordTones[0] ?? scaleNotes[0]);
-  let adjustedMotion =
-    settings.sequence.style === "pulsing" && noteIndex > 0 && noteIndex < windowCount - 1 ? 0 : contourMotion;
-  if (context.evolution === "developing" && noteIndex === windowCount - 1) {
-    adjustedMotion += 1;
-  } else if (context.evolution === "call & response" && context.barIndex % 2 === 1) {
-    adjustedMotion = adjustedMotion > 0 ? -adjustedMotion : adjustedMotion - 1;
-  }
-  adjustedMotion = clampContourMotion(adjustedMotion, sectionProfile.contourMotionLimit);
-  const nextPitchClass = scaleNotes[wrapScaleIndex(seedIndex + adjustedMotion, scaleNotes.length)] ?? scaleNotes[0];
-  const resolvedPitchClass = isStrongAccent
-    ? resolveChordToneTarget(nextPitchClass, chordTones, scaleNotes)
-    : keepScaleTone(nextPitchClass, scaleNotes);
-
-  return `${resolvedPitchClass}${chooseMelodyOctave(noteIndex, chord.bar, adjustedMotion, settings, profile, sectionProfile, random)}`;
-}
-
-function chooseMelodyOctave(
-  noteIndex: number,
-  barIndex: number,
-  contourMotion: number,
-  settings: LoopSettings,
-  profile: MoodProfile,
-  sectionProfile: SectionProfile,
-  random: RandomSource,
-): number {
-  if (settings.sequence.style === "arp-like") {
-    if (settings.sequence.register === "low") {
-      return noteIndex % 3 === 2 ? 4 : 3;
-    }
-
-    if (settings.sequence.register === "high") {
-      return 5;
-    }
-
-    return noteIndex % 3 === 2 ? 5 : 4;
-  }
-
-  if (settings.sequence.register === "low") {
-    return 4;
-  }
-
-  if (settings.sequence.register === "high") {
-    return 5;
-  }
-
-  if (settings.sequence.register === "wide") {
-    const widePool = sectionProfile.wideRangeChance > 0.2 ? [3, 4, 5, 4, 5] : [4, 4, 5, 4];
-    return widePool[(noteIndex + barIndex + Math.abs(contourMotion)) % widePool.length] ?? 4;
-  }
-
-  if (sectionProfile.wideRangeChance > 0 && settings.sequence.register === "mid" && random() < sectionProfile.wideRangeChance) {
-    return contourMotion >= 0 ? 5 : 4;
-  }
-
-  return profile.melodyOctaves[(noteIndex + barIndex) % profile.melodyOctaves.length];
-}
-
 function chooseMelodyVelocity(
   beat: number,
   noteIndex: number,
@@ -1045,106 +698,6 @@ function chooseMelodyVelocity(
         ? -0.03
         : 0;
   return clampVelocity(profile.melodyVelocity + accent + styleBoost + motifBoost + evolutionBoost + sectionProfile.melodyVelocityOffset);
-}
-
-function chooseBassTarget(
-  chord: ChordEvent,
-  nextChord: ChordEvent,
-  scaleNotes: string[],
-  noteIndex: number,
-  windowCount: number,
-  beat: number,
-  settings: LoopSettings,
-  context: EvolutionBarContext,
-  sectionProfile: SectionProfile,
-  isFirstInHarmony: boolean,
-  isLastWindow: boolean,
-  random: RandomSource,
-): BassTarget {
-  const root = chord.root;
-  const nextRoot = nextChord.root;
-  const rootIndex = scaleNotes.indexOf(root);
-  const chordTones = chord.tones;
-  const rootPitchClass = Note.chroma(root) ?? 0;
-  const semitonesAboveRoot = (tone: string) => ((Note.chroma(tone) ?? rootPitchClass) - rootPitchClass + 12) % 12;
-  // The intended tones can arrive in voicing order in migrated documents.
-  // Derive harmonic intervals from the root, never from their array position.
-  const fifth = chordTones.find((tone) => [6, 7, 8].includes(semitonesAboveRoot(tone)))
-    ?? (rootIndex >= 0 ? scaleNotes[(rootIndex + 4) % scaleNotes.length] : root);
-  const third = chordTones.find((tone) => [3, 4].includes(semitonesAboveRoot(tone))) ?? root;
-  const octaveRoot = createBassTarget(root, "octave", settings.sequence.register);
-  const intendedBass = Note.fromMidi(chord.bassNote);
-  const lowRoot = {
-    note: Note.pitchClass(intendedBass),
-    octave: Note.octave(intendedBass) ?? 2,
-  };
-  const fifthTarget = createBassTarget(fifth, "fifth", settings.sequence.register);
-  const passingTarget = createBassTarget(choosePassingNote(root, nextRoot, scaleNotes), "passing", settings.sequence.register);
-  const thirdTarget = createBassTarget(third, "third", settings.sequence.register);
-  const strongAccent = isStrongAccent(beat);
-  if (isFirstInHarmony) {
-    return lowRoot;
-  }
-
-  if (context.evolution === "call & response" && context.barIndex % 2 === 1) {
-    if (isLastWindow && root !== nextRoot && rollWithMultiplier(0.35, sectionProfile.bassPassingChanceMultiplier, random)) {
-      return passingTarget;
-    }
-
-    return strongAccent ? lowRoot : pickRandom([lowRoot, fifthTarget], random);
-  }
-
-  if (settings.sequence.style === "pulsing") {
-    return noteIndex % 2 === 0 ? lowRoot : pickRandom([lowRoot, fifthTarget, octaveRoot], random);
-  }
-
-  switch (settings.sequence.style) {
-    case "arp-like":
-      return [lowRoot, thirdTarget, fifthTarget, octaveRoot][noteIndex % 4] ?? lowRoot;
-    case "staccato":
-      if (isLastWindow && root !== nextRoot && rollWithMultiplier(0.45, sectionProfile.bassPassingChanceMultiplier, random)) {
-        return passingTarget;
-      }
-
-      return strongAccent ? lowRoot : pickRandom([lowRoot, fifthTarget], random);
-    case "legato":
-      if (strongAccent) {
-        return random() < 0.78 ? lowRoot : fifthTarget;
-      }
-
-      return pickRandom([lowRoot, fifthTarget, octaveRoot], random);
-    case "syncopated":
-      if (isLastWindow && root !== nextRoot && rollWithMultiplier(0.55, sectionProfile.bassPassingChanceMultiplier, random)) {
-        return passingTarget;
-      }
-
-      return strongAccent ? lowRoot : pickRandom([lowRoot, fifthTarget, passingTarget], random);
-    case "flowing":
-      if (strongAccent && random() < 0.7) {
-        return lowRoot;
-      }
-
-      if (context.evolution === "developing" && noteIndex >= Math.max(1, windowCount - 2)) {
-        return pickRandom([fifthTarget, octaveRoot, passingTarget], random);
-      }
-
-      return pickRandom([lowRoot, fifthTarget, octaveRoot], random);
-    case "straight":
-    default:
-      if (strongAccent) {
-        return random() < 0.75 ? lowRoot : fifthTarget;
-      }
-
-      if (isLastWindow && root !== nextRoot && rollWithMultiplier(0.35, sectionProfile.bassPassingChanceMultiplier, random)) {
-        return passingTarget;
-      }
-
-      if (context.evolution === "developing" && noteIndex >= Math.max(1, windowCount - 2) && random() < 0.35) {
-        return pickRandom([passingTarget, octaveRoot], random);
-      }
-
-      return pickRandom([lowRoot, fifthTarget, octaveRoot], random);
-  }
 }
 
 function chooseBassVelocity(
@@ -1210,69 +763,8 @@ function shapeDurationByStyle(duration: number, settings: LoopSettings, layer: "
   }
 }
 
-function createBassTarget(
-  note: string,
-  role: "root" | "octave" | "fifth" | "third" | "passing",
-  register: LoopSettings["sequence"]["register"],
-): BassTarget {
-  const octaveMap = {
-    low: { root: 2, octave: 2, fifth: 2, third: 2, passing: 2 },
-    mid: { root: 2, octave: 3, fifth: 2, third: 2, passing: 2 },
-    high: { root: 3, octave: 3, fifth: 3, third: 3, passing: 3 },
-    wide: { root: 2, octave: 3, fifth: 2, third: 3, passing: 2 },
-  } as const;
-
-  return {
-    note,
-    octave: octaveMap[register][role],
-  };
-}
-
-function choosePassingNote(currentRoot: string, nextRoot: string, scaleNotes: string[]): string {
-  const currentIndex = scaleNotes.indexOf(currentRoot);
-  const nextIndex = scaleNotes.indexOf(nextRoot);
-
-  if (currentIndex === -1 || nextIndex === -1 || currentRoot === nextRoot) {
-    return currentRoot;
-  }
-
-  const upwardDistance = (nextIndex - currentIndex + scaleNotes.length) % scaleNotes.length;
-  const downwardDistance = (currentIndex - nextIndex + scaleNotes.length) % scaleNotes.length;
-  const direction = upwardDistance <= downwardDistance ? 1 : -1;
-
-  return scaleNotes[wrapScaleIndex(currentIndex + direction, scaleNotes.length)] ?? currentRoot;
-}
-
-function resolveChordToneTarget(candidate: string, chordTones: string[], scaleNotes: string[]): string {
-  if (chordTones.includes(candidate)) {
-    return candidate;
-  }
-
-  const candidateIndex = scaleNotes.indexOf(candidate);
-
-  if (candidateIndex === -1) {
-    return chordTones[0] ?? candidate;
-  }
-
-  const orderedTargets = [...chordTones].sort((left, right) => {
-    const leftIndex = scaleNotes.indexOf(left);
-    const rightIndex = scaleNotes.indexOf(right);
-    return Math.abs(leftIndex - candidateIndex) - Math.abs(rightIndex - candidateIndex);
-  });
-
-  return orderedTargets[0] ?? candidate;
-}
-
-function keepScaleTone(candidate: string, scaleNotes: string[]): string {
-  return scaleNotes.includes(candidate) ? candidate : scaleNotes[0];
-}
-
 function isStrongAccent(beat: number): boolean {
   return Math.abs((beat % 4) - 0) < 0.001 || Math.abs((beat % 4) - 2) < 0.001;
-}
-
-function wrapScaleIndex(index: number, size: number): number {
-  return ((index % size) + size) % size;
 }
 
 function clampVelocity(value: number): number {
@@ -1285,10 +777,6 @@ function clampProbability(value: number): number {
 
 function pickRandom<T>(items: T[], random: RandomSource): T {
   return items[Math.floor(random() * items.length)];
-}
-
-function rollWithMultiplier(baseChance: number, multiplier: number, random: RandomSource): boolean {
-  return random() < clampProbability(baseChance * multiplier);
 }
 
 export function getLayerSummary(loop: GeneratedLoop, layers: LayerToggles): string[] {

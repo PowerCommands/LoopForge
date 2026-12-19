@@ -85,7 +85,7 @@ Loop Forge is built to help you sketch loops quickly, shape them into usable ide
 
 ### Studio
 
-Studio is where you generate one loop at a time. Use the left sidebar to choose key, scale, tempo, loop length, mood, generation layers and sequence settings for the next new idea. Current tempo changes the existing loop. Audible layers control monitoring. Reroll uses the current loop's musical context, and Undo can recover the previous idea after Generate or Reroll.
+Studio is where you generate one loop at a time. Use the left sidebar to choose key, scale, tempo, loop length, mood, generation layers and sequence settings for the next new idea. Mood influences the harmonic vocabulary and expressive character. Current tempo changes the existing loop. Audible layers control monitoring. Reroll uses the current loop's musical context. Chord reroll varies the voicings and dynamics of the current progression, allowing the retained melody and bass to continue fitting it. Undo can recover the previous idea after Generate or Reroll.
 
 ### Piano Roll
 

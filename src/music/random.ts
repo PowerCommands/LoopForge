@@ -1,6 +1,6 @@
 export type RandomSource = () => number;
 
-export const GENERATION_ENGINE_VERSION = "2.0.0";
+export const GENERATION_ENGINE_VERSION = "3.0.0";
 
 export function createGenerationSeed(): number {
   return crypto.getRandomValues(new Uint32Array(1))[0];

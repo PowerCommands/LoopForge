@@ -36,6 +36,12 @@ npm test
 npm run build
 ```
 
+On Windows
+
+```
+npm.cmd run preview -- --port 4176
+```
+
 Preview the verified static build locally with `npm run preview`.
 
 Run `npm run test:audio` separately with Chrome installed. Set `CHROME_BIN` to the browser executable if needed. The test starts an isolated headless browser on localhost, captures live playback inside Web Audio and compares it with decoded WAV files. Allow about two minutes. See the [Phase 02 verification report](docs/phases/phase-02-playback-and-export.md) for measurements and tolerances.

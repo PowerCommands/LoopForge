@@ -4,6 +4,17 @@ Development changes and their relevant verification are recorded here. See [proj
 
 ## Unreleased – LoopForge 2.0 development cycle
 
+### 2026-12-20 – Phase 05 (1.0.005)
+
+- Added derived groove identity and shared groove development for generation, layer rerolls and all Keep & Vary strengths. Selective bass/kick pairing, sustain, syncopated responses and rhythmic accompaniment develop within actual ensemble activity.
+- Introduced mood-dependent pocket, bounded shared timing, dynamic accent hierarchy, phrase articulation and rhythmic space. Retained harmonic anchors, canonical event provenance, exact Keep and existing Studio controls.
+- Updated the generation and variation engines to 5.0.0 and the footer to `1.0.005`. Musical document schema 2 and dependencies remain unchanged.
+- Passed 57 Node regression tests, the local production build, all 14 live/WAV comparisons (841 matched attacks) and isolated production-browser workflow checks. See the [Phase 05 report](docs/phases/phase-05-groove-intelligence.md) for before-and-after diagnostics, verification and listening scenarios.
+
+### 2026-12-20 – Development governance
+
+- Established the phase-based footer version convention in [AGENTS.md](AGENTS.md), starting with `1.0.005` for Phase 05.
+
 ### 2026-12-19 – Phase 04
 
 - Added Studio Keep selections for all four musical layers, Subtle, Moderate and Strong variations, and immediate undo/redo comparison with existing playback and Library workflows.

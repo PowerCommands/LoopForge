@@ -36,6 +36,7 @@ The strategic direction is recorded in [ADR 0001](docs/decisions/0001-loopforge-
 - Verify every phase appropriately. Prioritize automated regression tests, deterministic musical fixtures, event correctness, timing and harmony, persistence and export integrity, and practical application testing. Listen to generated and edited music whenever supported. Passing automated tests alone cannot establish musical quality. Preserve meaningful test assertions.
 - Before adding or upgrading dependencies, verify stable release availability, maintenance, licensing, known vulnerabilities, transitive dependencies, actual integration benefits, browser compatibility and runtime costs. Maintain application dependencies and container infrastructure. Treat datasets, samples, SoundFonts and model weights as separately licensed assets.
 - Protect credentials and secrets, including cloud access tokens and private musical data. Production deployment requires explicit user approval. Follow the [build and deployment guidance](README.md#docker) and the [security reviews](NGINX_SECURITY_UPDATE.md).
+- Starting with Phase 05, use `1.0.NNN` for the application version displayed in the [footer](src/components/AppShell.tsx), where `NNN` is the phase number padded with leading zeros to three digits. Phase 05 uses `1.0.005`, Phase 06 uses `1.0.006`, and subsequent phases follow the same pattern. Update the footer during each authorized implementation phase and verify the displayed version in the evaluation build before handing it over.
 
 ## Scope and autonomy
 

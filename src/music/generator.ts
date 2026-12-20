@@ -1,6 +1,7 @@
 import { Note } from "tonal";
 import { generateDrumPattern } from "../lib/generation/drumGenerator";
 import { applyGrooveToBeat, getRhythmicStepCount } from "./groove";
+import { developGroove } from "./groovePerformance";
 import { buildProgression, getHarmonicContext } from "./harmony";
 import { chooseBassPitch, chooseMelodyPitch } from "./partHarmony";
 import { createGenerationSeed, createRandomStream, GENERATION_ENGINE_VERSION, type RandomSource } from "./random";
@@ -201,7 +202,7 @@ export function generateLoop(settings: LoopSettings, seed = createGenerationSeed
   const scaleNotes = context.scaleNotes;
   const progression = buildProgression(context, settings, createRandomStream(seed, "chords"), getEventPrefix(id, "chords", 0));
 
-  return {
+  const loop: GeneratedLoop = {
     schemaVersion: 2,
     id,
     settings: { ...settings, layers: { ...settings.layers }, sequence: { ...settings.sequence } },
@@ -219,6 +220,10 @@ export function generateLoop(settings: LoopSettings, seed = createGenerationSeed
       ? generateDrumPattern(settings, createRandomStream(seed, "drums"), getEventPrefix(id, "drums", 0))
       : [],
   };
+  return developGroove(loop, {
+    mode: "generate", seed: generation.seed,
+    keep: { chords: false, melody: false, bass: false, drums: false },
+  });
 }
 
 export function rerollGeneratedLoopLayer(existingLoop: GeneratedLoop, _settings: LoopSettings, layer: LayerName): GeneratedLoop {
@@ -241,9 +246,14 @@ export function rerollGeneratedLoopLayer(existingLoop: GeneratedLoop, _settings:
   const random = createRandomStream(generation.seed, layer, revision);
   const prefix = getEventPrefix(existingLoop.id, layer, revision);
   const result = { ...existingLoop, settings, generation };
+  const perform = (candidate: GeneratedLoop) => developGroove(candidate, {
+    mode: "reroll", source: existingLoop,
+    seed: Math.floor(createRandomStream(generation.seed, `groove:${layer}`, revision)() * 0x100000000),
+    keep: { chords: layer !== "chords", melody: layer !== "melody", bass: layer !== "bass", drums: layer !== "drums" },
+  });
 
   if (layer === "drums") {
-    return { ...result, drums: generateDrumPattern(settings, random, prefix) };
+    return perform({ ...result, drums: generateDrumPattern(settings, random, prefix) });
   }
 
   const profile = MOOD_PROFILES[settings.mood];
@@ -252,7 +262,7 @@ export function rerollGeneratedLoopLayer(existingLoop: GeneratedLoop, _settings:
   const scaleNotes = context.scaleNotes;
 
   if (layer === "chords") {
-    return { ...result, chords: buildProgression(context, settings, random, prefix, existingLoop.chords) };
+    return perform({ ...result, chords: buildProgression(context, settings, random, prefix, existingLoop.chords) });
   }
 
   // Old saved ideas may have no harmonic spans. Derive a plan reproducibly for
@@ -261,9 +271,9 @@ export function rerollGeneratedLoopLayer(existingLoop: GeneratedLoop, _settings:
     ? existingLoop.chords
     : buildProgression(context, settings, createRandomStream(generation.seed, "chords"), getEventPrefix(existingLoop.id, "chords", 0));
 
-  return layer === "melody"
+  return perform(layer === "melody"
     ? { ...result, melody: buildPart("melody", progression, scaleNotes, settings, profile, sectionProfile, random, prefix) }
-    : { ...result, bass: buildPart("bass", progression, scaleNotes, settings, profile, sectionProfile, random, prefix) };
+    : { ...result, bass: buildPart("bass", progression, scaleNotes, settings, profile, sectionProfile, random, prefix) });
 }
 
 function getSectionProfile(section: Section): SectionProfile {

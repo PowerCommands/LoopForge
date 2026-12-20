@@ -94,7 +94,9 @@ function similarity(source: GeneratedLoop, varied: GeneratedLoop) {
   const exact = retained.filter(({ before, after }) => before.pitch === after.pitch && before.time === after.time &&
     before.duration === after.duration && before.velocity === after.velocity).length;
   const changedRhythm = retained.filter(({ before, after }) => Math.abs(before.time - after.time) > 1e-8).length;
-  return { retained: retained.length, intervals, contour, intervalMatch, rhythmMatch, roots, exact, changedRhythm };
+  const changedNominalRhythm = retained.filter(({ before, after }) =>
+    Math.abs((before.nominalTime ?? before.time) - (after.nominalTime ?? after.time)) > 1e-8).length;
+  return { retained: retained.length, intervals, contour, intervalMatch, rhythmMatch, roots, exact, changedRhythm, changedNominalRhythm };
 }
 
 test("Keep preserves the complete performed layers for all combinations and all strengths", () => {
@@ -117,7 +119,7 @@ test("Keep preserves the complete performed layers for all combinations and all 
 test("variation strengths preserve and develop musical relationships across supported settings", (t) => {
   const totals = Object.fromEntries(strengths.map((strength) => [strength, {
     notes: 0, retained: 0, intervals: 0, contour: 0, intervalMatch: 0, rhythmMatch: 0,
-    roots: 0, spans: 0, exact: 0, changedRhythm: 0, anchorNotes: 0, chordAnchors: 0,
+    roots: 0, spans: 0, exact: 0, changedRhythm: 0, changedNominalRhythm: 0, anchorNotes: 0, chordAnchors: 0,
     bassAnchors: 0, bassIntent: 0, melodyClear: 0, bassClear: 0, melodyCount: 0, bassCount: 0,
     tensions: 0, resolutions: 0, changed: 0, responses: 0, responseIntervals: 0, responseContour: 0,
     responseRhythm: 0,
@@ -199,7 +201,10 @@ test("variation strengths preserve and develop musical relationships across supp
   }
   assert.ok(totals.subtle.retained > totals.strong.retained);
   assert.ok(totals.subtle.roots >= totals.strong.roots);
-  assert.ok(totals.moderate.changedRhythm > 0 && totals.subtle.changedRhythm === 0);
+  // Subtle preserves nominal melodic rhythm while allowing expressive
+  // placement around the shared pulse. Moderate develops actual rhythm.
+  assert.ok(totals.moderate.changedNominalRhythm > 0 && totals.subtle.changedNominalRhythm === 0);
+  assert.ok(totals.subtle.rhythmMatch / totals.subtle.intervals > 0.95);
   const strong = totals.strong;
   assert.ok(strong.responses > index / 2 && strong.responseRhythm / strong.responseIntervals > 0.85);
   assert.ok(strong.responseContour / strong.responseIntervals > 0.55);

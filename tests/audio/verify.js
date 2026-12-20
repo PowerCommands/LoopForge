@@ -161,7 +161,16 @@ export async function verify(rows) {
 
     const stems = [];
     for (const layer of ["drums", "chords", "melody", "bass"]) {
-      const loop = generateLoop({ ...straight.settings, layers: { ...muted, [layer]: true } }, 42023);
+      // Isolate the same performed events. Independent generation can adapt
+      // to the available instruments, so regenerating would compare different
+      // musical material rather than verify that the mix sums its stems.
+      const loop = {
+        ...straight,
+        chords: layer === "chords" ? straight.chords : straight.chords.map((chord) => ({ ...chord, notes: [] })),
+        melody: layer === "melody" ? straight.melody : [],
+        bass: layer === "bass" ? straight.bass : [],
+        drums: layer === "drums" ? straight.drums : [],
+      };
       stems.push(await run(layer, [loop]));
     }
     const original = await run("straight", [straight]);
@@ -192,6 +201,20 @@ export async function verify(rows) {
     await run("subtle keep", [subtle]);
     await run("moderate keep", [moderate]);
     await run("strong triplet", [strong]);
+
+    const relaxed = generateLoop({
+      ...DEFAULT_SETTINGS, mood: "Calm", tempo: 60, length: 2, section: "intro",
+      sequence: { ...DEFAULT_SETTINGS.sequence, groove: "swing", density: "low" },
+    }, 42024);
+    const driving = generateLoop({
+      ...DEFAULT_SETTINGS, mood: "Intense", tempo: 180, length: 2, section: "chorus",
+      sequence: { ...DEFAULT_SETTINGS.sequence, groove: "triplet", density: "high" },
+    }, 42025);
+    const bassKeep = { ...muted, bass: true };
+    const drivingVariation = varyLoop(driving, "strong", bassKeep, 444);
+    check(JSON.stringify(drivingVariation.bass) === JSON.stringify(driving.bass), "Keep bass changed");
+    await run("relaxed swing 60", [relaxed]);
+    await run("driving keep bass 180", [drivingVariation]);
 
     const cancelled = engine.play(straight);
     engine.stop();

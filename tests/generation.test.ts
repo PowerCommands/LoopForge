@@ -44,7 +44,7 @@ function assertMusicalEvents(loop: GeneratedLoop): void {
   }
 }
 
-test("seeded generation reproduces the same idea and independent instrumental streams", () => {
+test("seeded generation reproduces the same idea and independent underlying musical streams", () => {
   const settings: LoopSettings = {
     ...DEFAULT_SETTINGS,
     key: "Eb", scale: "Minor", mood: "Intense", section: "bridge",
@@ -55,34 +55,46 @@ test("seeded generation reproduces the same idea and independent instrumental st
   assert.notDeepEqual(generateLoop(settings, 123456).melody, first.melody);
 
   const bassOnly = generateLoop({ ...settings, layers: { chords: false, melody: false, bass: true, drums: false } }, 732198);
-  assert.deepEqual(bassOnly.bass, first.bass);
+  // The pitches and nominal bass motif are independently seeded. Its
+  // performance responds to the actual ensemble when drums are present.
+  const bassMotif = (loop: GeneratedLoop) => loop.bass.map(({ id, pitch, nominalTime }) => ({ id, pitch, nominalTime }));
+  assert.deepEqual(bassMotif(bassOnly), bassMotif(first));
   assert.deepEqual(bassOnly.chords, first.chords.map((chord) => ({ ...chord, notes: [] })));
   const drumsOnly = generateLoop({ ...settings, layers: { chords: false, melody: false, bass: false, drums: true } }, 732198);
-  assert.deepEqual(drumsOnly.drums, first.drums);
+  const drumAnchors = (loop: GeneratedLoop) => loop.drums.filter((hit) => hit.instrument !== "hihat"
+    && Math.abs(hit.nominalTime! - Math.round(hit.nominalTime!)) < EPSILON)
+    .map(({ instrument, nominalTime }) => ({ instrument, nominalTime }))
+    .sort((a, b) => a.nominalTime! - b.nominalTime! || a.instrument.localeCompare(b.instrument));
+  assert.deepEqual(drumAnchors(drumsOnly), drumAnchors(first));
+  assert.deepEqual(drumsOnly, generateLoop(drumsOnly.settings, 732198));
   assert.equal(performedNotes(drumsOnly).length, 0);
 });
 
-test("seed 41 reproduces the engine 3 G-major swing performance fixture", () => {
+test("seed 41 reproduces the engine 5 G-major swing performance fixture", () => {
   const loop = generateLoop({
     ...DEFAULT_SETTINGS, key: "G", scale: "Major", length: 2, mood: "Calm", section: "verse",
     sequence: { ...DEFAULT_SETTINGS.sequence, patternLength: 8, density: "low", style: "legato", groove: "swing" },
   }, 41);
   assert.equal(loop.chords[0].root, "G");
   assert.equal(loop.chords[0].quality, "major");
-  assert.equal(loop.generation?.engineVersion, "3.0.0");
+  assert.equal(loop.generation?.engineVersion, "5.0.0");
   assert.equal(loop.chords[1].symbol, "Eb/G");
   assert.equal(loop.chords[0].bassNote, 43);
-  assert.deepEqual(loop.chords[0].notes.map((note) => note.pitch), [55, 59, 62]);
+  assert.deepEqual(loop.chords[0].notes.filter((note) => note.time === loop.chords[0].time).map((note) => note.pitch), [55, 59, 62]);
   assert.deepEqual(loop.melody.slice(0, 4).map((note) => note.pitch), [74, 79, 79, 78]);
   assert.deepEqual(loop.bass.slice(0, 4).map((note) => note.pitch), [43, 43, 43, 43]);
-  closeTo(loop.melody[0].time, 0);
-  closeTo(loop.melody[0].duration, (2 / 3) * 0.95);
-  closeTo(loop.melody[0].velocity, 0.67);
-  closeTo(loop.melody[3].time, 2 + 2 / 3);
-  closeTo(loop.melody[3].duration, 0.95);
-  closeTo(loop.melody[3].velocity, 0.57);
+  closeTo(loop.melody[0].nominalTime!, 0);
+  closeTo(loop.melody[0].time, 0.029439120578385578);
+  closeTo(loop.melody[0].duration, 0.6038942127549477);
+  closeTo(loop.melody[0].velocity, 0.7436892858487554);
+  closeTo(loop.melody[3].nominalTime!, 2.5);
+  closeTo(loop.melody[3].grooveOffset!, 1 / 6);
+  closeTo(loop.melody[3].time, 2.6960126345638806);
+  closeTo(loop.melody[3].duration, 0.9206540321027856);
+  closeTo(loop.melody[3].velocity, 0.5949292858487554);
   assert.equal(loop.drums[2].instrument, "hihat");
-  closeTo(loop.drums[2].time, 2 / 3);
+  closeTo(loop.drums[2].nominalTime!, 0.5);
+  closeTo(loop.drums[2].time, 0.6759391205783856);
   closeTo(loop.drums[2].duration, 0.1);
 });
 
@@ -101,10 +113,18 @@ test("layer rerolls preserve unrelated content and use independent reproducible 
   const nextBass = rerollGeneratedLoopLayer(bass, futureSettings, "bass");
   assert.deepEqual(nextBass, rerollGeneratedLoopLayer(bass, futureSettings, "bass"));
   assert.equal(nextBass.generation?.layerRevisions.bass, 2);
-  assert.deepEqual(
-    rerollGeneratedLoopLayer(bass, futureSettings, "drums"),
-    rerollGeneratedLoopLayer(rerollGeneratedLoopLayer(first, futureSettings, "drums"), futureSettings, "bass"),
-  );
+  const drumsAfterBass = rerollGeneratedLoopLayer(bass, futureSettings, "drums");
+  const drumsFirst = rerollGeneratedLoopLayer(first, futureSettings, "drums");
+  const bassAfterDrums = rerollGeneratedLoopLayer(drumsFirst, futureSettings, "bass");
+  // Each reroll is reproducible with its actual context and only changes its
+  // requested layer. Different ordering can create a different performance.
+  assert.deepEqual(drumsAfterBass, rerollGeneratedLoopLayer(bass, futureSettings, "drums"));
+  assert.deepEqual(bassAfterDrums, rerollGeneratedLoopLayer(drumsFirst, futureSettings, "bass"));
+  assert.deepEqual(drumsAfterBass.bass, bass.bass);
+  assert.deepEqual(bassAfterDrums.drums, drumsFirst.drums);
+  assert.deepEqual(drumsAfterBass.generation?.layerRevisions, bassAfterDrums.generation?.layerRevisions);
+  assert.deepEqual(drumsAfterBass.chords, first.chords);
+  assert.deepEqual(bassAfterDrums.melody, first.melody);
 
   const chords = rerollGeneratedLoopLayer(first, futureSettings, "chords");
   assert.deepEqual(chords.bass, first.bass);
@@ -118,7 +138,7 @@ test("bass regeneration follows intended harmony independently of chord voicing"
   const invertedG = {
     ...chord,
     root: "G", quality: "major", symbol: "G", tones: ["G", "B", "D"], bassNote: 43,
-    notes: chord.notes.map((note, index) => ({ ...note, note: ["D4", "G4", "B4"][index], pitch: [62, 67, 71][index] })),
+    notes: chord.notes.filter((note) => note.time === chord.time).map((note, index) => ({ ...note, note: ["D4", "G4", "B4"][index], pitch: [62, 67, 71][index] })),
   };
   loop.chords = [invertedG, ...loop.chords.slice(1)];
   const result = rerollGeneratedLoopLayer(loop, loop.settings, "bass");
@@ -139,8 +159,10 @@ test("chorus articulation and bridge anticipation retain the planned number of b
     assert.equal(chorus.totalBeats, length * 4);
     for (const chord of chorus.chords) {
       assert.equal(chord.duration, 4);
-      assert.deepEqual([...new Set(chord.notes.map((note) => note.time))], [chord.time, chord.time + 2]);
-      assert.ok(chord.notes.every((note) => note.duration === 2));
+      const attacks = [...new Set(chord.notes.map((note) => note.nominalTime))];
+      assert.equal(attacks[0], chord.time);
+      assert.ok(attacks.length >= 2 && attacks.every((time) => time! >= chord.time && time! < chord.time + chord.duration));
+      assert.ok(chord.notes.every((note) => note.time + note.duration <= chord.time + chord.duration + EPSILON));
     }
     const bridge = generateLoop({ ...DEFAULT_SETTINGS, length, section: "bridge" }, 73);
     assert.equal(bridge.chords.length, length * 2 - 1);
@@ -170,8 +192,9 @@ test("trigger and hold define the available gate, and rest remains silent", () =
   assert.ok(basePattern.steps.includes("rest"));
   assert.equal(notes.length, firstBarWindows.length);
   firstBarWindows.forEach((window, index) => {
-    closeTo(notes[index].time, window.startBeat);
+    closeTo(notes[index].nominalTime!, window.startBeat);
     assert.ok(notes[index].duration <= window.durationBeats + EPSILON);
+    assert.ok(notes[index].time + notes[index].duration <= window.startBeat + window.durationBeats + EPSILON);
   });
 });
 
@@ -186,9 +209,10 @@ test("swing and triplet timing is shared across pitched and drum events", () => 
       const grid = getRhythmicStepCount(settings.sequence) / 4;
       for (const event of [...performedNotes(loop), ...loop.drums]) {
         closeTo(event.nominalTime! * grid, Math.round(event.nominalTime! * grid));
-        closeTo(event.time, applyGrooveToBeat(event.nominalTime!, groove));
+        closeTo(event.time - event.expressiveOffset!, applyGrooveToBeat(event.nominalTime!, groove));
       }
-      assert.ok(loop.drums.some((event) => event.instrument === "hihat" && event.duration === 0.1));
+      assert.ok(loop.drums.some((event) => event.instrument === "hihat" && event.duration > 0 && event.duration <= 0.18));
+      assert.ok(loop.drums.some((event) => Math.abs(event.expressiveOffset!) > EPSILON));
       assertMusicalEvents(loop);
     }
   }

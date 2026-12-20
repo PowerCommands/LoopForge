@@ -1,11 +1,12 @@
 import { Chord, Note } from "tonal";
 import { applyGrooveToBeat, getRhythmicStepCount } from "./groove";
+import { developGroove } from "./groovePerformance";
 import { bassSymbol, buildProgression, getChordScaleNotes, getHarmonicContext, type HarmonicContext } from "./harmony";
 import { describeMusicalIdentity, developMelody } from "./motif";
 import { createGenerationSeed, createRandomStream, type RandomSource } from "./random";
 import type { ChordEvent, DrumEvent, GeneratedLoop, LayerName, LayerToggles, MusicalEvent, TimedNote, VariationStrength } from "./types";
 
-export const VARIATION_ENGINE_VERSION = "4.0.0";
+export const VARIATION_ENGINE_VERSION = "5.0.0";
 const LAYERS = ["chords", "melody", "bass", "drums"] as const;
 const EPSILON = 1e-8;
 
@@ -237,17 +238,19 @@ function varyChords(loop: GeneratedLoop, strength: VariationStrength, preserved:
         const existing = source.notes.filter((note) => note.time === time);
         const duration = Math.min(end - time, rhythmic ? (end - time) * (response ? 0.58 : 0.92) : existing[0]?.duration ?? end - time);
         if (duration <= 0) return [];
+        // A recolored chord inherits the actual rhythmic attack and its
+        // provenance. A newly composed attack receives its own nominal beat.
+        const nominalTime = rhythmic
+          ? attackIndex === 0 ? intent.time : intent.time + intent.duration / 2
+          : existing[0]?.nominalTime ?? time;
+        const grooveOffset = rhythmic ? time - nominalTime : existing[0]?.grooveOffset ?? 0;
         return voices.map((voice, voiceIndex) => ({
           ...voice,
           id: `${prefix}-${index}-${attackIndex}-${voiceIndex}`,
           time, duration,
           velocity: varyVelocity(existing.find((note) => note.pitch % 12 === voice.pitch % 12)?.velocity ?? voice.velocity, strength, random),
-          nominalTime: time, grooveOffset: 0, expressiveOffset: 0,
+          nominalTime, grooveOffset, expressiveOffset: time - nominalTime - grooveOffset,
           articulation: rhythmic ? "comping" : (existing[0]?.articulation ?? "sustain"),
-          ...(rhythmic && attackIndex > 0 && {
-            nominalTime: intent.time + intent.duration / 2,
-            grooveOffset: time - (intent.time + intent.duration / 2),
-          }),
         }));
       }),
     };
@@ -267,7 +270,7 @@ function varyChords(loop: GeneratedLoop, strength: VariationStrength, preserved:
   return incompatible ? loop.chords : varied;
 }
 
-function varyBass(loop: GeneratedLoop, chords: ChordEvent[], drums: DrumEvent[], strength: VariationStrength, random: RandomSource): TimedNote[] {
+function varyBass(loop: GeneratedLoop, chords: ChordEvent[], strength: VariationStrength, random: RandomSource): TimedNote[] {
   const ordered = [...loop.bass].sort((a, b) => a.time - b.time);
   // Authored overlapping/polyphonic bass and legacy spills are intentional
   // stored music. Use performance changes when structural retiming would
@@ -278,7 +281,6 @@ function varyBass(loop: GeneratedLoop, chords: ChordEvent[], drums: DrumEvent[],
   }
   const harmony = [...chords].sort((a, b) => a.time - b.time);
   const result: TimedNote[] = [];
-  const kicks = drums.filter((event) => event.instrument === "kick");
   const step = 4 / getRhythmicStepCount(loop.settings.sequence);
   ordered.forEach((note, index) => {
     if (!isWithinLoop(note, loop)) {
@@ -330,17 +332,8 @@ function varyBass(loop: GeneratedLoop, chords: ChordEvent[], drums: DrumEvent[],
         }
       }
     }
-    let time = note.time;
+    const time = note.time;
     const limit = Math.min(loop.totalBeats, (bar + 1) * 4, next?.time ?? loop.totalBeats);
-    if (!anchor && strength !== "subtle" && !isAccent(note) && response) {
-      // Coordinate weak bass attacks with the actual kick pattern without
-      // quantizing or displacing the rhythmic anchors.
-      const priorEnd = result.length ? result[result.length - 1].time + result[result.length - 1].duration : 0;
-      const kick = kicks.find((event) => Math.abs(event.time - time) <= 0.16
-        && event.time >= priorEnd && event.time < limit - 0.05 && chordAt(harmony, event.time) === span
-        && Math.floor(event.time / 4) === bar);
-      if (kick) time = kick.time;
-    }
     const change = harmony.find((chord) => chord.time > time && chord.time < time + note.duration
       && !isTone(pitch, chord) && pitch % 12 !== chord.bassNote % 12);
     const gate = Math.min(note.duration, limit - time, (change?.time ?? loop.totalBeats) - time);
@@ -351,13 +344,12 @@ function varyBass(loop: GeneratedLoop, chords: ChordEvent[], drums: DrumEvent[],
     result.push({
       ...note, pitch, ...(pitch !== note.pitch && { note: Note.fromMidi(pitch) }),
       time, duration: gate, velocity: varyVelocity(note.velocity, strength, random),
-      ...(time !== note.time && { expressiveOffset: time - (note.nominalTime ?? note.time) - (note.grooveOffset ?? 0) }),
     });
   });
   return result;
 }
 
-function varyDrums(loop: GeneratedLoop, bass: TimedNote[], strength: VariationStrength, random: RandomSource, prefix: string): DrumEvent[] {
+function varyDrums(loop: GeneratedLoop, strength: VariationStrength, random: RandomSource, prefix: string): DrumEvent[] {
   const step = 4 / getRhythmicStepCount(loop.settings.sequence);
   const result = loop.drums.filter((note) => {
     if (!isWithinLoop(note, loop) || strength !== "strong" || note.instrument !== "hihat") return true;
@@ -385,14 +377,6 @@ function varyDrums(loop: GeneratedLoop, bass: TimedNote[], strength: VariationSt
     const bars = strength === "strong" ? Array.from({ length: loop.settings.length }, (_, bar) => bar) : [loop.settings.length - 1];
     for (const bar of bars) {
       const barStart = bar * 4;
-      const supports = bass.filter((note) => note.time >= barStart && note.time < barStart + 4
-        && !hasHit("kick", note.time) && !isAccent(note));
-      const support = supports[Math.floor(random() * supports.length)];
-      const kickCount = result.filter((event) => event.instrument === "kick" && event.time >= barStart && event.time < barStart + 4).length;
-      if (support && loop.settings.sequence.density !== "low" && kickCount < (loop.settings.sequence.density === "high" ? 6 : 5)) {
-        const nominal = Math.round((support.nominalTime ?? support.time) / step) * step;
-        if (nominal >= barStart && nominal < barStart + 4) addHit("kick", nominal, 0.72);
-      }
       if (strength === "strong" && bar % 2 === 0 && loop.settings.sequence.density !== "low") {
         for (let beat = 0; beat < 4; beat += 1) addHit("hihat", barStart + beat + (loop.settings.sequence.groove === "triplet" ? 2 / 3 : 0.5), 0.47);
       }
@@ -420,12 +404,14 @@ export function varyLoop(
   const chords = preservedLayers.chords || loop.chords.every((span) => !span.notes.length)
     ? loop.chords : varyChords(loop, strength, preservedLayers, stream("chords"), `${id}-chords`);
   const bass = preservedLayers.bass || !loop.bass.length ? loop.bass
-    : varyBass(loop, chords, loop.drums, strength, stream("bass"));
+    : varyBass(loop, chords, strength, stream("bass"));
   const melody = preservedLayers.melody || !loop.melody.length ? loop.melody
     : developMelody(loop, chords, bass, strength, stream("melody"), `${id}-melody`);
   const drums = preservedLayers.drums || !loop.drums.length ? loop.drums
-    : varyDrums(loop, bass, strength, stream("drums"), `${id}-drums`);
-  const varied = { ...loop, chords, bass, melody, drums };
+    : varyDrums(loop, strength, stream("drums"), `${id}-drums`);
+  const varied = developGroove({ ...loop, chords, bass, melody, drums }, {
+    mode: strength, keep: preservedLayers, seed: revisionSeed, source: loop,
+  });
   const changed = LAYERS.filter((layer) => !layersEqual(loop, varied, layer));
   if (!changed.length) return loop;
   const revisions = { ...(loop.generation?.layerRevisions ?? { chords: 0, melody: 0, bass: 0, drums: 0 }) };

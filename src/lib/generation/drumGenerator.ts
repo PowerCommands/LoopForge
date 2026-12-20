@@ -4,6 +4,7 @@ import type {
   DrumEvent,
   DrumInstrument,
   LoopSettings,
+  Mood,
   SequenceDensity,
   SequenceEvolution,
   SequenceStyle,
@@ -29,6 +30,15 @@ const VARIATION_ENDING_STEPS: Record<SequenceVariation, number> = {
   low: 1,
   medium: 2,
   high: 4,
+};
+
+const SECONDARY_KICK_CHANCE: Record<Mood, number> = {
+  Balanced: 0.48,
+  Dark: 0.28,
+  Bright: 0.46,
+  Sparse: 0.12,
+  Intense: 0.84,
+  Calm: 0.22,
 };
 
 function createEmptyPattern(stepCount: number): DrumPattern {
@@ -67,15 +77,21 @@ function unmark(pattern: DrumPattern, instrument: DrumInstrument, step: number):
   steps[step] = false;
 }
 
-function createBaseKickPattern(stepCount: number, style: SequenceStyle, density: SequenceDensity, random: RandomSource): boolean[] {
+function createBaseKickPattern(stepCount: number, settings: LoopSettings, random: RandomSource): boolean[] {
   const kick = Array.from({ length: stepCount }, () => false);
   const beats = 4;
   const stepsPerBeat = stepCount / beats;
+  const { style, density } = settings.sequence;
+  const sectionEnergy = settings.section === "chorus" ? 0.12
+    : settings.section === "intro" || settings.section === "outro" ? -0.12 : 0;
+  const secondaryChance = Math.max(0, SECONDARY_KICK_CHANCE[settings.mood] + sectionEnergy);
 
   for (let beat = 0; beat < beats; beat += 1) {
     const downbeat = Math.round(beat * stepsPerBeat);
 
-    if (beat === 0 || style === "pulsing" || density !== "low" || beat === 2) {
+    // Keep a clear two-beat foundation and give the backbeat room unless the
+    // selected pulse or energy calls for an additional kick.
+    if (beat % 2 === 0 || style === "pulsing" || shouldPlaceHit(secondaryChance, density, random)) {
       kick[Math.min(stepCount - 1, downbeat)] = true;
     }
   }
@@ -145,19 +161,22 @@ function createBaseKickPattern(stepCount: number, style: SequenceStyle, density:
   return kick;
 }
 
-function createBaseSnarePattern(stepCount: number, style: SequenceStyle, density: SequenceDensity, random: RandomSource): boolean[] {
+function createBaseSnarePattern(stepCount: number, settings: LoopSettings, random: RandomSource): boolean[] {
   const snare = Array.from({ length: stepCount }, () => false);
   const stepsPerBeat = stepCount / 4;
+  const { style, density } = settings.sequence;
 
-  snare[Math.min(stepCount - 1, Math.round(stepsPerBeat * 1))] = style === "staccato" && density === "low";
-  snare[Math.min(stepCount - 1, Math.round(stepsPerBeat * 2))] = true;
-
-  if (stepCount > 8) {
-    snare[Math.min(stepCount - 1, Math.round(stepsPerBeat * 1))] = false;
+  // Repeat a conventional backbeat or an occasional spacious half-time
+  // response. The choice is made once for the phrase's base pattern.
+  const halfTime = density !== "high" && style !== "pulsing"
+    && (settings.mood === "Calm" || settings.mood === "Sparse" || settings.mood === "Dark")
+    && random() < (density === "low" ? 0.52 : 0.24);
+  if (halfTime) {
+    snare[stepsPerBeat * 2] = true;
+  } else {
+    snare[stepsPerBeat] = true;
+    snare[stepsPerBeat * 3] = true;
   }
-
-  const backbeatFour = Math.min(stepCount - 1, Math.round(stepsPerBeat * 3));
-  snare[backbeatFour] = true;
 
   if (style === "syncopated" && density !== "low" && shouldPlaceHit(0.34, density, random)) {
     snare[Math.min(stepCount - 1, Math.round(stepsPerBeat * 1.75))] = true;
@@ -236,8 +255,8 @@ function getHatInterval(stepCount: number, style: SequenceStyle, density: Sequen
 
 function createBasePattern(stepCount: number, settings: LoopSettings, random: RandomSource): DrumPattern {
   return {
-    kick: createBaseKickPattern(stepCount, settings.sequence.style, settings.sequence.density, random),
-    snare: createBaseSnarePattern(stepCount, settings.sequence.style, settings.sequence.density, random),
+    kick: createBaseKickPattern(stepCount, settings, random),
+    snare: createBaseSnarePattern(stepCount, settings, random),
     hihat: createBaseHatPattern(stepCount, settings.sequence.style, settings.sequence.density, random),
   };
 }
@@ -276,7 +295,7 @@ function applyBarVariation(
 
   if (settings.sequence.evolution === "call & response" && barIndex >= Math.floor(totalBars / 2)) {
     for (let step = 0; step < pattern.kick.length; step += 1) {
-      if (step % 2 === 1 && random() < 0.24) {
+      if (step % 2 === 1 && step % (pattern.kick.length / 4) !== 0 && random() < 0.24) {
         pattern.kick[step] = !pattern.kick[step];
       }
     }
@@ -293,8 +312,8 @@ function applyBarVariation(
       pattern.kick[step] = true;
     }
 
-    if (settings.sequence.variation !== "low" && step >= endingStart + 1 && random() < 0.18) {
-      pattern.snare[step] = settings.sequence.density === "high";
+    if (settings.sequence.density === "high" && settings.sequence.variation !== "low" && step >= endingStart + 1 && random() < 0.18) {
+      pattern.snare[step] = true;
     }
   }
 

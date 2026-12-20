@@ -53,3 +53,7 @@ Phase 00 acceptance criteria are satisfied, including documenting the absence of
 ## Format for future phase records
 
 Use the same concise sections: phase number/title, date/status, objective, authorized scope, implementation summary, important decisions, verification performed and results, known limitations, remaining work, and readiness for the next phase. Link to evidence, relevant ADRs and updated documentation. Record actual completed work and verification, preserving these records as historical context for future sessions.
+
+## Governance update – 2026-12-20
+
+The user approved phase-based footer versioning beginning with Phase 05 (`1.0.005`), followed by Phase 06 (`1.0.006`) and subsequent phase numbers padded to three digits. The permanent rule is recorded in [AGENTS.md](../../AGENTS.md). Source inspection confirmed the existing footer version is `1.0.0` in [AppShell.tsx](../../src/components/AppShell.tsx). This documentation update leaves the new version for the next authorized implementation phase.

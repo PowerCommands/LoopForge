@@ -199,7 +199,7 @@ function alternativeEnding(
 }
 
 function harmonizeMelody(
-  planned: TimedNote[], chords: ChordEvent[], bass: TimedNote[], loop: GeneratedLoop,
+  planned: TimedNote[], chords: ChordEvent[], bass: TimedNote[], loop: GeneratedLoop, strength: VariationStrength,
 ): TimedNote[] {
   if (!chords.length) return planned;
   const scale = getHarmonicContext(loop.settings).scaleNotes;
@@ -239,7 +239,12 @@ function harmonizeMelody(
     const newPitch = note.pitch !== originalPitches.get(note.id);
     const clearRegister = !newPitch || (!active[index].notes.some((voice) => overlaps(voice, note) && voice.pitch >= note.pitch - 1)
       && !bass.some((voice) => overlaps(voice, note) && voice.pitch >= note.pitch - 4));
-    const canResolve = previous && next && isTension && note.duration <= 1
+    // A Strong call must be able to stand on its own before a new answer.
+    // Resolve its final tension during the first development so a later
+    // randomized response cannot force an accepted call to change again.
+    const closesCall = strength === "strong" && Math.floor(note.time / 4) % 2 === 0
+      && next && Math.floor(next.time / 4) !== Math.floor(note.time / 4);
+    const canResolve = !closesCall && previous && next && isTension && note.duration <= 1
       && next.time - note.time <= 1.25 && next.time > note.time
       && Math.abs(previous.pitch - note.pitch) <= 2 && Math.abs(next.pitch - note.pitch) <= 2
       && (localScale.has(note.pitch % 12) || harmonies[index + 1].has(note.pitch % 12)
@@ -296,5 +301,5 @@ export function developMelody(
       planned.push(!response && hasResponse ? target : articulate(target, strength, random, next?.time ?? loop.totalBeats));
     });
   }
-  return harmonizeMelody(planned, harmony, bass, loop);
+  return harmonizeMelody(planned, harmony, bass, loop, strength);
 }

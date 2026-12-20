@@ -3,16 +3,26 @@ import { createPortal } from "react-dom";
 import { Button } from "./button";
 import { Select } from "./select";
 import { cn } from "../../lib/utils";
+import type { LayerToggles } from "../../music/types";
 
 export type ExportFormat = "wav" | "midi";
+
+const ALL_LAYERS: LayerToggles = { chords: true, melody: true, bass: true, drums: true };
+const LAYER_OPTIONS = [
+  { layer: "chords", label: "Chords" },
+  { layer: "melody", label: "Melody" },
+  { layer: "bass", label: "Bass" },
+  { layer: "drums", label: "Drums" },
+] as const;
 
 interface ExportDialogProps {
   open: boolean;
   title: string;
   description: string;
   isExportingWav: boolean;
+  selectLayers?: boolean;
   onClose: () => void;
-  onDownload: (format: ExportFormat) => void;
+  onDownload: (format: ExportFormat, layers: LayerToggles) => void;
 }
 
 export function ExportDialog({
@@ -20,10 +30,12 @@ export function ExportDialog({
   title,
   description,
   isExportingWav,
+  selectLayers = false,
   onClose,
   onDownload,
 }: ExportDialogProps) {
   const [format, setFormat] = useState<ExportFormat>("midi");
+  const [layers, setLayers] = useState<LayerToggles>(ALL_LAYERS);
 
   useEffect(() => {
     if (!open) {
@@ -31,6 +43,7 @@ export function ExportDialog({
     }
 
     setFormat("midi");
+    setLayers(ALL_LAYERS);
   }, [open]);
 
   useEffect(() => {
@@ -96,12 +109,34 @@ export function ExportDialog({
                 <option value="midi">MIDI</option>
               </Select>
             </div>
+            {selectLayers && (
+              <fieldset className="mt-4 border-0 p-0">
+                <legend className="text-sm font-semibold text-foreground">Include layers</legend>
+                <div className="mt-3 grid grid-cols-2 gap-3">
+                  {LAYER_OPTIONS.map(({ layer, label }) => (
+                    <label key={layer} className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 accent-primary"
+                        checked={layers[layer]}
+                        onChange={(event) => setLayers({ ...layers, [layer]: event.target.checked })}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
           </div>
           <div className="flex flex-wrap justify-end gap-3">
             <Button type="button" variant="secondary" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="button" onClick={() => onDownload(format)} disabled={format === "wav" && isExportingWav}>
+            <Button
+              type="button"
+              onClick={() => onDownload(format, layers)}
+              disabled={(format === "wav" && isExportingWav) || (selectLayers && !Object.values(layers).some(Boolean))}
+            >
               Download
             </Button>
           </div>

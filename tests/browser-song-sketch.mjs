@@ -260,6 +260,44 @@ function checkWav(file, loops, { repeating = false } = {}) {
   console.log(`WAV downloaded ${file.filename}: ${frames} frames, ${data.length} bytes; stereo 48 kHz 24-bit PCM verified`);
 }
 
+const exportDialog = 'document.querySelector(\'[role="dialog"]\')';
+const exportLayers = ["Chords", "Melody", "Bass", "Drums"];
+
+async function checkExportLayers(checked) {
+  const layers = await evaluate(`[...${exportDialog}.querySelectorAll('input[type="checkbox"]')].map(input => ({
+    label: input.getAttribute('aria-label') ?? input.labels[0]?.textContent.trim(), checked: input.checked,
+  }))`);
+  assert.deepEqual(layers, exportLayers.map(label => ({ label, checked: checked.includes(label) })));
+}
+
+async function setExportLayer(label, checked) {
+  const expression = `[...${exportDialog}.querySelectorAll('input[type="checkbox"]')].find(input =>
+    (input.getAttribute('aria-label') ?? input.labels[0]?.textContent.trim()) === ${JSON.stringify(label)})`;
+  await until(`!!(${expression})`, `export layer ${label}`);
+  if (await evaluate(`(${expression}).checked`) !== checked) await evaluate(`(${expression}).click()`);
+  await sleep(120);
+  assert.equal(await evaluate(`(${expression}).checked`), checked);
+}
+
+function checkRemovedDrumsWav(full, filtered, sections) {
+  let seconds = 0;
+  let changedSections = 0;
+  for (const { loop, name } of sections) {
+    const start = Math.round(seconds * 48000);
+    seconds += loop.totalBeats * 60 / loop.settings.tempo;
+    const end = Math.round(seconds * 48000);
+    if (!loop.drums.some(event => event.velocity > 0)) continue;
+    let peakDifference = 0;
+    for (let offset = 44 + start * 6; offset < 44 + end * 6; offset += 3) {
+      peakDifference = Math.max(peakDifference, Math.abs(full.bytes.readIntLE(offset, 3) - filtered.bytes.readIntLE(offset, 3)));
+    }
+    assert.ok(peakDifference > 0x800000 * 0.005, `Removing drums had no audible effect in ${name}`);
+    changedSections++;
+  }
+  assert.ok(changedSections > 1, "Expected drums in multiple sections");
+  console.log(`WAV export without drums changed all ${changedSections} sections containing drum events.`);
+}
+
 function rowSelector(index, button) {
   return `section:has(input[aria-label="Loop name ${index + 1}"]) ${button}`;
 }
@@ -296,7 +334,7 @@ try {
   await send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
   await send("Page.navigate", { url: server.resolvedUrls.local[0] });
   await until('!!document.querySelector(\'button[title="Generate"]\') && !!localStorage.getItem("loop-forge-studio-draft")', "studio ready");
-  assert.ok((await evaluate('document.querySelector("footer").innerText')).includes("Version 1.0.008"));
+  assert.ok((await evaluate('document.querySelector("footer").innerText')).includes("Version 1.0.009"));
   assert.equal(await evaluate(`document.querySelector('${composition}').value`), "standard");
 
   // A fast, short bass-driven chorus also keeps full playback practical.
@@ -378,6 +416,7 @@ try {
   await change('[aria-label="Arrangement name"]', "Phase 08 song sketch");
   checkMidi(await download(".mid", async () => {
     await clickText("Export Arrangement");
+    assert.equal(await evaluate(`${exportDialog}.querySelectorAll('input[type="checkbox"]').length`), 0);
     await clickText("Download", 'document.querySelector(\'[role="dialog"]\')');
   }), developed);
   checkWav(await download(".wav", async () => {
@@ -400,13 +439,46 @@ try {
   await until(`document.body.innerText.includes(${JSON.stringify(developed[developIndex].name)})`, "expanded sketch Library");
   checkMidi(await download(".mid", async () => {
     await click('[aria-label="Export output"]');
+    await checkExportLayers(exportLayers);
     await clickText("Download", 'document.querySelector(\'[role="dialog"]\')');
   }), developed);
-  checkWav(await download(".wav", async () => {
+  const fullWav = await download(".wav", async () => {
     await click('[aria-label="Export output"]');
+    await checkExportLayers(exportLayers);
     await change("#export-format", "wav");
     await clickText("Download", 'document.querySelector(\'[role="dialog"]\')');
-  }), loops);
+  });
+  checkWav(fullWav, loops);
+
+  const withoutDrums = exportLayers.filter(layer => layer !== "Drums");
+  await click('[aria-label="Export output"]');
+  await checkExportLayers(exportLayers);
+  await setExportLayer("Drums", false);
+  await change("#export-format", "wav");
+  await checkExportLayers(withoutDrums);
+  await change("#export-format", "midi");
+  await checkExportLayers(withoutDrums);
+  checkMidi(await download(".mid", () => clickText("Download", exportDialog)),
+    developed.map(section => ({ ...section, loop: { ...section.loop, drums: [] } })));
+
+  await click('[aria-label="Export output"]');
+  await checkExportLayers(exportLayers);
+  for (const layer of exportLayers) await setExportLayer(layer, false);
+  await checkExportLayers([]);
+  const downloadButton = `[...${exportDialog}.querySelectorAll('button')].find(button => button.textContent.trim() === 'Download')`;
+  assert.equal(await evaluate(`(${downloadButton}).disabled`), true);
+  await change("#export-format", "wav");
+  assert.equal(await evaluate(`(${downloadButton}).disabled`), true);
+  for (const layer of withoutDrums) await setExportLayer(layer, true);
+  await checkExportLayers(withoutDrums);
+  const filteredWav = await download(".wav", () => clickText("Download", exportDialog));
+  checkWav(filteredWav, loops);
+  checkRemovedDrumsWav(fullWav, filteredWav, developed);
+  await click('[aria-label="Export output"]');
+  await checkExportLayers(exportLayers);
+  await clickText("Cancel", exportDialog);
+  assert.deepEqual((await library()).find(arrangement => arrangement.id === saved.id), saved);
+
   await click('[aria-label="Edit arrangement"]');
   await clickText("Open In Studio");
   await until('!!document.querySelector(\'input[aria-label="Loop name 1"]\')', "reopened sketch");
@@ -445,7 +517,7 @@ try {
   assert.deepEqual((await library()).find(arrangement => arrangement.id === original.id), original);
   assert.equal(await evaluate('document.querySelectorAll(\'[role="alert"]\').length'), 0);
   assert.deepEqual(errors, []);
-  console.log("Production Chrome song sketch workflow PASS (footer 1.0.008) including all templates, preview, arrangement playback, exact preservation, Studio and Library exports and save/reload/reopen with no alerts or console errors.");
+  console.log("Production Chrome song sketch workflow PASS (footer 1.0.009) including all templates, preview, arrangement playback, exact preservation, Studio and Library exports, Library export layer selection and save/reload/reopen with no alerts or console errors.");
 } finally {
   if (errors.length) console.log("Browser errors:", errors);
   if (socket?.readyState === WebSocket.OPEN) {

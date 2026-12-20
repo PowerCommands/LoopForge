@@ -95,9 +95,9 @@ function expectedTiming(loops) {
   return { starts, frames: Math.round(seconds * rate) };
 }
 
-async function exportBytes(loops, arrangement) {
+async function exportBytes(loops, arrangement, layers) {
   const buffer = arrangement
-    ? await renderArrangementToAudioBuffer(loops.map((loop) => ({ loop })))
+    ? await renderArrangementToAudioBuffer(loops.map((loop) => ({ loop })), layers)
     : await renderCurrentLoopToAudioBuffer(loops[0]);
   return (await audioBufferToWavBlob(buffer)).arrayBuffer();
 }
@@ -126,6 +126,44 @@ export async function verify(rows) {
     const failed = await exportBytes([straight]).catch((error) => error.message);
     check(typeof failed === "string" && failed.includes("kick.wav"), "Missing kick must fail visibly");
     await Promise.all([engine.preload(), engine.preload()]);
+
+    // Compare the arrangement export filter with explicitly isolated copies
+    // of the same events, including a drum-only section that may become silent.
+    const selectionLoops = [straight, slow, { ...straight, chords: [], melody: [], bass: [] }];
+    const selectionSnapshot = JSON.stringify(selectionLoops);
+    const selections = [
+      { chords: true, melody: true, bass: true, drums: true },
+      { chords: true, melody: true, bass: true, drums: false },
+      { chords: false, melody: false, bass: true, drums: true },
+      { chords: false, melody: true, bass: false, drums: false },
+      { chords: true, melody: false, bass: false, drums: false },
+    ];
+    const selectionTiming = expectedTiming(selectionLoops);
+    for (const layers of selections) {
+      const selected = await exportBytes(selectionLoops, true, layers);
+      const referenceLoops = selectionLoops.map((loop) => ({
+        ...loop,
+        chords: layers.chords ? loop.chords : loop.chords.map((chord) => ({ ...chord, notes: [] })),
+        melody: layers.melody ? loop.melody : [],
+        bass: layers.bass ? loop.bass : [],
+        drums: layers.drums ? loop.drums : [],
+      }));
+      const reference = await exportBytes(referenceLoops, true);
+      check(selected.byteLength >= 44 + selectionTiming.frames * 6, "Filtered arrangement lost section time");
+      check(selected.byteLength === reference.byteLength, "Filtered arrangement WAV length differs from selected events");
+      const selectedSamples = readWav(selected);
+      const referenceSamples = readWav(reference);
+      let difference = 0;
+      for (const [channel, samples] of selectedSamples.entries()) {
+        for (let i = 0; i < samples.length; i++) {
+          difference = Math.max(difference, Math.abs(samples[i] - referenceSamples[channel][i]));
+        }
+      }
+      // Offline graph mixing order can differ at floating-point precision.
+      check(difference < 0.000002, `Filtered arrangement WAV differs from selected events (${difference})`);
+    }
+    check(JSON.stringify(selectionLoops) === selectionSnapshot, "Layer export changed the arrangement");
+
     const recorder = await installRecorder(straight);
 
     async function run(name, loops, arrangement = false, variableRelease = false) {

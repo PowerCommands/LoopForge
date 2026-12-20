@@ -1,5 +1,5 @@
 ﻿import { Midi } from "@tonejs/midi";
-import type { GeneratedLoop, LayerName, SavedLoop } from "../music/types";
+import type { GeneratedLoop, LayerName, LayerToggles, SavedLoop } from "../music/types";
 import { getPerformanceEvents, type PerformanceEvent } from "../music/performance";
 import { getArrangementSeconds } from "../music/arrangement";
 
@@ -109,7 +109,7 @@ function downloadMidiFile(midi: Midi, filename: string): void {
 }
 
 
-export function createArrangementMidi(savedLoops: SavedLoop[]): Midi {
+export function createArrangementMidi(savedLoops: SavedLoop[], layers?: LayerToggles): Midi {
   const midi = createMidi();
   const events: PerformanceEvent[] = [];
   let startBeat = 0;
@@ -131,7 +131,7 @@ export function createArrangementMidi(savedLoops: SavedLoop[]): Midi {
       midi.header.meta.push({ type: "marker", text: savedLoop.name, ticks });
     }
 
-    events.push(...getPerformanceEvents(loop, startBeat));
+    events.push(...getPerformanceEvents(loop, startBeat, layers));
     startBeat += loop.totalBeats;
   });
 
@@ -171,10 +171,10 @@ export function exportArrangementToMidi(savedLoops: SavedLoop[]): void {
   downloadMidiFile(createArrangementMidi(savedLoops), sanitizeMidiFilename(requestedName ?? "loop-forge-arrangement"));
 }
 
-export function downloadArrangementMidi(savedLoops: SavedLoop[], filename: string): void {
+export function downloadArrangementMidi(savedLoops: SavedLoop[], filename: string, layers?: LayerToggles): void {
   if (savedLoops.length === 0) {
     return;
   }
 
-  downloadMidiFile(createArrangementMidi(savedLoops), createArrangementExportFilename(savedLoops, filename));
+  downloadMidiFile(createArrangementMidi(savedLoops, layers), createArrangementExportFilename(savedLoops, filename));
 }

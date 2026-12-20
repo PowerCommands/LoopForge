@@ -126,7 +126,7 @@ Library shows saved arrangements. From there you can reopen an arrangement in St
 
 ### Playback and export
 
-Studio exports the current loop or the complete arrangement. Library exports a whole saved arrangement. Both MIDI and WAV include every stored layer. Song sketch MIDI includes named section markers. Muting a layer only changes Studio playback. Listening volume affects all previews and leaves downloads unchanged, even at zero. At 100% the app sends the WAV mix level to the audio device.
+Studio exports the current loop or the complete arrangement with every stored layer. In Library, select the layers to include across the entire saved arrangement in either MIDI or WAV format. All four layers are selected when the export dialog opens. Song sketch MIDI includes named section markers. Muting a layer only changes Studio playback. Listening volume affects all previews and leaves downloads unchanged, even at zero. At 100% the app sends the WAV mix level to the audio device.
 
 WAV uses the same local piano and drum samples as playback, in 48 kHz stereo with 24-bit PCM. The loop file fits the bars exactly and includes any release still ringing from the preceding pass. Arrangements play continuously across tempo changes and keep the final release. Choose MIDI for editable notes, dynamics and tempo changes using your own sounds.
 

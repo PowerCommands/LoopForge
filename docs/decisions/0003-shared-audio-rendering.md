@@ -3,6 +3,8 @@
 - **Date** 2026-12-19
 - **Status** Accepted
 
+Version 1.0.009 extends the original export policy with an optional Library layer selection. See the [Library export release record](../phases/release-1.0.009-library-export-layers.md). The shared rendering decision continues to apply.
+
 ## Context
 
 User evaluation confirmed the [Phase 01 finding](../phases/phase-01-musical-foundation.md). Browser playback used local samples and WAV export substituted three synthesizers, omitted percussion and concatenated isolated renders. Both consumed performed notes but disagreed about how to sound them. The canonical document, manual arrangement workflow and MIDI contract from [ADR 0002](0002-musical-document-and-timing.md) remain authoritative.

@@ -1,4 +1,4 @@
-import type { GeneratedLoop, SavedLoop } from "../music/types";
+import type { GeneratedLoop, LayerToggles, SavedLoop } from "../music/types";
 import { getArrangementSeconds } from "../music/arrangement";
 import { createSampleRack, prepareAudio, type AudioPlan } from "./render";
 import { AudioRenderError, SAMPLE_RATE } from "./samples";
@@ -90,8 +90,8 @@ export async function renderCurrentLoopToAudioBuffer(loop: GeneratedLoop): Promi
   return render(await prepareAudio([loop]), true);
 }
 
-export async function renderArrangementToAudioBuffer(savedLoops: SavedLoop[]): Promise<AudioBuffer> {
-  return render(await prepareAudio(savedLoops.map(({ loop }) => loop)), false);
+export async function renderArrangementToAudioBuffer(savedLoops: SavedLoop[], layers?: LayerToggles): Promise<AudioBuffer> {
+  return render(await prepareAudio(savedLoops.map(({ loop }) => loop), layers), false);
 }
 
 export async function audioBufferToWavBlob(audio: AudioBuffer): Promise<Blob> {

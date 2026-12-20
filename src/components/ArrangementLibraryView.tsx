@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState } from "react";
 import type { StoredArrangement } from "../music/arrangementLibrary";
+import type { LayerToggles } from "../music/types";
 import { getArrangementSeconds } from "../music/arrangement";
 import { SONG_SECTION_LABELS } from "../music/songSketch";
 import { useConfirmDialog } from "./ui/confirm-dialog";
@@ -10,7 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/
 interface ArrangementLibraryViewProps {
   arrangements: StoredArrangement[];
   isExportingWav: boolean;
-  onExportArrangement: (arrangement: StoredArrangement, format: ExportFormat) => void;
+  onExportArrangement: (arrangement: StoredArrangement, format: ExportFormat, layers: LayerToggles) => void;
   onPlayLoop: (loop: StoredArrangement["loops"][number]) => void;
   onEdit: (arrangement: StoredArrangement) => void;
   onDelete: (arrangement: StoredArrangement) => void;
@@ -95,9 +96,9 @@ export function ArrangementLibraryView({
     onDelete(arrangement);
   };
 
-  const handleDownload = (format: ExportFormat) => {
+  const handleDownload = (format: ExportFormat, layers: LayerToggles) => {
     if (!exportArrangement) return;
-    onExportArrangement(exportArrangement, format);
+    onExportArrangement(exportArrangement, format, layers);
     setExportArrangement(null);
   };
 
@@ -267,8 +268,9 @@ export function ArrangementLibraryView({
       <ExportDialog
         open={exportArrangement !== null}
         title={exportArrangement ? `Export ${exportArrangement.name}` : "Export arrangement"}
-        description="Both formats include all saved layers and tempo changes. WAV lets the final notes ring out and ignores listening volume."
+        description="Choose which layers to include across the entire arrangement. Both formats preserve tempo changes. WAV lets the final notes ring out and ignores listening volume."
         isExportingWav={isExportingWav}
+        selectLayers
         onClose={() => setExportArrangement(null)}
         onDownload={handleDownload}
       />

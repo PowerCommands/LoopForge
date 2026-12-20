@@ -44,7 +44,7 @@ const HELP_SECTIONS = [
   {
     title: "Playback and Export",
     body:
-      "Use Space to play or stop the Studio loop. Mute layers to focus on one part. Saved previews, arrangement playback and exports include every layer. Volume only changes what you hear. At 100% the listening level matches the WAV level. Export a loop or complete arrangement from Studio, or a saved arrangement from Library. WAV uses the playback samples at 48 kHz in 24-bit stereo. Loop files fit the bars exactly and include the previous pass’s ringing notes. Arrangements let the last notes ring out. MIDI keeps editable notes and tempo changes for your own instruments.",
+      "Use Space to play or stop the Studio loop. Mute layers to focus on one part. Saved previews, arrangement playback and Studio exports include every layer. Volume only changes what you hear. At 100% the listening level matches the WAV level. Export a loop or complete arrangement from Studio, or a saved arrangement from Library. In Library, choose which layers to include throughout the arrangement in either format. WAV uses the playback samples at 48 kHz in 24-bit stereo. Loop files fit the bars exactly and include the previous pass’s ringing notes. Arrangements let the last notes ring out. MIDI keeps editable notes and tempo changes for your own instruments.",
   },
   {
     title: "Lyrics",

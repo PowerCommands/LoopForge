@@ -4,6 +4,12 @@ Development changes and their relevant verification are recorded here. See [proj
 
 ## Unreleased – LoopForge 2.0 development cycle
 
+### 2026-12-20 – Library export layers (1.0.009)
+
+- Added selection of Chords, Melody, Bass and Drums across a complete saved Library arrangement for both MIDI and WAV export.
+- Reused the shared performance projection, preserving section timing, tempo changes and saved snapshots. Updated the footer to `1.0.009`.
+- Passed 85 Node regression tests, the production build, isolated production Chrome workflow, five selective WAV reference comparisons and all 18 existing live/WAV comparisons. See the [release record](docs/phases/release-1.0.009-library-export-layers.md).
+
 ### 2026-12-20 – Phase 08 (1.0.008)
 
 - Added optional Experimental composition and one-time generation seed replay in Studio. Standard remains the default. Seeded harmonic approaches, changing upper harmony over repeated bass, mirrored fragments, instrumental replies, cross-rhythms and rests extend the existing engines.

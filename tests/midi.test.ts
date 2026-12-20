@@ -4,7 +4,9 @@ import { Midi } from "@tonejs/midi";
 import { createArrangementMidi, createLoopMidi } from "../src/midi/exportMidi";
 import { createSavedLoop } from "../src/music/arrangement";
 import { DEFAULT_SETTINGS } from "../src/music/constants";
-import type { GeneratedLoop, LoopLength } from "../src/music/types";
+import { generateLoop } from "../src/music/generator";
+import { createSongSketch } from "../src/music/songSketch";
+import type { GeneratedLoop, LayerName, LoopLength } from "../src/music/types";
 
 function emptyLoop(id: string, tempo: number, length: LoopLength): GeneratedLoop {
   return {
@@ -72,4 +74,40 @@ test("arrangement MIDI preserves cross-tempo sustains, independent unisons and a
   assert.ok(Math.abs(notes[0].duration - (0.5 / 3 + 0.5)) <= 1e-6);
   assert.ok(Math.abs(notes[1].time - (8 / 3 + 16 + 7.5 / 3)) <= 32e-6);
   assert.ok(Math.abs(notes[2].time - 8 / 3) <= 8e-6);
+});
+
+test("arrangement MIDI exports selected layers across all sections and preserves the timeline", () => {
+  const source = generateLoop({ ...DEFAULT_SETTINGS, length: 2, tempo: 150 }, 42023);
+  const arrangement = createSongSketch(source, "minimal", 707);
+  arrangement[1].loop.settings.tempo = 75;
+  arrangement.push(createSavedLoop(emptyLoop("silent ending", 120, 2), "Silent ending"));
+  const before = structuredClone(arrangement);
+  const bytes = createArrangementMidi(arrangement).toArray();
+  const full = new Midi(bytes);
+  const allLayers = { chords: true, melody: true, bass: true, drums: true };
+  assert.deepEqual(createArrangementMidi(arrangement, allLayers).toArray(), bytes);
+
+  const trackLayer = (track: Midi["tracks"][number]) => track.name.split(" ")[0].toLowerCase() as LayerName;
+  const noteData = (tracks: Midi["tracks"]) => tracks.map((track) => ({
+    name: track.name,
+    notes: track.notes.map(({ midi, ticks, durationTicks, velocity }) => ({ midi, ticks, durationTicks, velocity })),
+  }));
+  assert.ok(arrangement.filter(({ loop }) => loop.drums.length).length > 1);
+  for (const layer of Object.keys(allLayers) as LayerName[]) {
+    assert.ok(full.tracks.some((track) => trackLayer(track) === layer));
+  }
+  const selections = [
+    { ...allLayers, chords: false },
+    { ...allLayers, melody: false },
+    { ...allLayers, bass: false },
+    { ...allLayers, drums: false },
+    { chords: false, melody: false, bass: false, drums: true },
+  ];
+  for (const selection of selections) {
+    const filtered = new Midi(createArrangementMidi(arrangement, selection).toArray());
+    const expected = full.tracks.filter((track) => selection[trackLayer(track)]);
+    assert.deepEqual(noteData(filtered.tracks), noteData(expected));
+    assert.deepEqual(filtered.header.toJSON(), full.header.toJSON());
+  }
+  assert.deepEqual(arrangement, before);
 });

@@ -809,13 +809,13 @@ export default function App() {
     setTheme(storedTheme === "light" || storedTheme === "dark" || storedTheme === "system" ? storedTheme : "dark");
   };
 
-  const handleExportArrangement = ({ loops, name }: Pick<StoredArrangement, "loops" | "name">, format: ExportFormat) => {
+  const handleExportArrangement = ({ loops, name }: Pick<StoredArrangement, "loops" | "name">, format: ExportFormat, layers?: LayerToggles) => {
     if (format === "midi") {
-      downloadArrangementMidi(loops, name);
+      downloadArrangementMidi(loops, name, layers);
       return;
     }
 
-    void exportWav(createArrangementWavFilename(name, loops), () => renderArrangementToAudioBuffer(loops));
+    void exportWav(createArrangementWavFilename(name, loops), () => renderArrangementToAudioBuffer(loops, layers));
   };
 
   const handleEditArrangement = (arrangement: StoredArrangement) => {

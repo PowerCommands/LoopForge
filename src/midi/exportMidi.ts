@@ -1,6 +1,7 @@
 ﻿import { Midi } from "@tonejs/midi";
 import type { GeneratedLoop, LayerName, SavedLoop } from "../music/types";
 import { getPerformanceEvents, type PerformanceEvent } from "../music/performance";
+import { getArrangementSeconds } from "../music/arrangement";
 
 // Well within Standard MIDI's 15-bit PPQ limit, with resolution for triplets
 // and sub-millisecond offsets across the supported tempo range.
@@ -33,10 +34,6 @@ function createExportFilename(loop: GeneratedLoop): string {
   const mood = loop.settings.mood.toLowerCase();
 
   return `loop-forge_${key}_${scale}_${loop.settings.tempo}_${mood}.mid`;
-}
-
-function getArrangementSeconds(savedLoops: SavedLoop[]): number {
-  return savedLoops.reduce((total, savedLoop) => total + savedLoop.seconds, 0);
 }
 
 function createArrangementExportFilename(savedLoops: SavedLoop[], filename: string): string {
@@ -128,6 +125,10 @@ export function createArrangementMidi(savedLoops: SavedLoop[]): Midi {
 
     if (!previousLoop || previousLoop.timeSignature.join("/") !== loop.timeSignature.join("/")) {
       midi.header.timeSignatures.push({ ticks, timeSignature: [...loop.timeSignature] });
+    }
+
+    if (savedLoop.songSection) {
+      midi.header.meta.push({ type: "marker", text: savedLoop.name, ticks });
     }
 
     events.push(...getPerformanceEvents(loop, startBeat));

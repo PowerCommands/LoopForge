@@ -18,6 +18,7 @@ import { DEFAULT_SETTINGS } from "../src/music/constants";
 import { applyEditableLoopChanges, createEditableLoopFromGeneratedLoop } from "../src/music/editor";
 import { generateLoop, rerollGeneratedLoopLayer } from "../src/music/generator";
 import { varyLoop } from "../src/music/variation";
+import { createSongSketch, developSongSection } from "../src/music/songSketch";
 import type { GeneratedLoop } from "../src/music/types";
 
 class MemoryStorage implements Storage {
@@ -136,6 +137,34 @@ test("studio and arrangement round trips preserve events, harmony and musical co
   const edited = cloneGeneratedLoop(payload.loop!);
   edited.melody[0].velocity = 0.99;
   assert.equal(loadStudioDraft(storage)?.loop?.melody[0].velocity, 0.84);
+});
+
+test("song sketch draft, Library and backup retain provenance, kept sections and developed performances", () => {
+  const source = generateLoop({ ...DEFAULT_SETTINGS, mood: "Dark", section: "chorus" }, 7021);
+  const sketch = createSongSketch(source, "standard", 7030);
+  const index = sketch.findIndex((entry) => !entry.songSection?.kept);
+  assert.ok(index >= 0);
+  const developed = developSongSection(sketch, index, "moderate", { chords: false, melody: true, bass: false, drums: false }, 7031);
+  const storage = new MemoryStorage();
+  const payload = { ...draft(source), savedLoops: developed, editingSavedLoopId: null };
+  saveStudioDraft(payload, storage);
+  assert.deepEqual(loadStudioDraft(storage), payload);
+  const arrangement = createStoredArrangement("Song Sketch", "", developed);
+  saveStoredArrangements([arrangement], storage);
+  assert.deepEqual(loadStoredArrangements(storage), [arrangement]);
+  const restored = new MemoryStorage();
+  restoreAppBackup(parseAppBackup(serializeAppBackup(createAppBackupPayload(storage))), restored);
+  assert.deepEqual(loadStoredArrangements(restored), [arrangement]);
+  assert.deepEqual(loadStudioDraft(restored), payload);
+  arrangement.loops[index].songSection!.kept = true;
+  assert.equal(developed[index].songSection!.kept, false);
+
+  const malformed = structuredClone(developed[index]);
+  const rawLibrary = storage.getItem(APP_STORAGE_KEYS.arrangements);
+  (malformed.songSection as unknown as { role: string }).role = "unknown";
+  assert.throws(() => normalizeSavedLoop(malformed), /structure or role/);
+  assert.throws(() => saveStoredArrangements([{ ...arrangement, loops: [malformed] }], storage), /structure or role/);
+  assert.equal(storage.getItem(APP_STORAGE_KEYS.arrangements), rawLibrary);
 });
 
 test("generated, edited and rerolled loops survive the actual draft and library codecs", () => {

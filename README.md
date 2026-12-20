@@ -44,7 +44,7 @@ npm.cmd run preview -- --port 4176
 
 Preview the verified static build locally with `npm run preview`.
 
-Run `npm run test:audio` separately with Chrome installed. Set `CHROME_BIN` to the browser executable if needed. The test starts an isolated headless browser on localhost, captures live playback inside Web Audio and compares it with decoded WAV files. Allow about two minutes. See the [Phase 02 verification report](docs/phases/phase-02-playback-and-export.md) for measurements and tolerances.
+Run `npm run test:audio` separately with Chrome installed. Set `CHROME_BIN` to the browser executable if needed. The test starts an isolated headless browser on localhost, captures live playback inside Web Audio and compares it with decoded WAV files, including a complete generated song sketch. Allow two to three minutes. See the [Phase 02 verification report](docs/phases/phase-02-playback-and-export.md) for measurements and tolerances. After `npm run build`, run `node tests/browser-song-sketch.mjs` to verify the production Studio and Library workflow, persistence and actual MIDI/WAV downloads in isolated Chrome.
 
 ## Docker
 
@@ -105,13 +105,19 @@ Save stores the current edited loop state so the Current Loop summary follows yo
 
 The Arrangement panel on the right is where you collect loops into a draft song structure. You can rename loops, drag to reorder them, preview them, reopen a loop for editing, remove loops, and save the arrangement to the library.
 
+### Song Sketch
+
+Generate a promising loop or reopen a saved idea in Studio. In the Arrangement panel, choose Standard, Minimal or Progressive and select **Create Song Sketch**. The sketch develops the current loop into related sections, preserves the source as a kept section and leaves the current loop available for editing. A new sketch starts a new arrangement draft. Replacing an existing draft requires confirmation.
+
+Play the complete arrangement or preview individual sections. Use the section's Keep control to protect a promising version and Develop to explore alternatives for a single section. Develop uses the Studio Keep layer selections and the selected Subtle, Moderate or Strong interpretation. Arrangement Undo and Redo let you compare versions. Open a section in the Piano Roll for manual edits. Kept sections open as separate editable copies. Unkeep and reopen a section to change its saved entry, or use Add to keep an alternative separately. Then save the complete sketch to the Library or export the arrangement.
+
 ### Library
 
 Library shows saved arrangements. From there you can reopen an arrangement in Studio, preview its loops, export it, or remove it from local storage.
 
 ### Playback and export
 
-Studio exports the current loop. Library exports a whole saved arrangement. Both MIDI and WAV include every stored layer. Muting a layer only changes Studio playback. Listening volume affects all previews and leaves downloads unchanged, even at zero. At 100% the app sends the WAV mix level to the audio device.
+Studio exports the current loop or the complete arrangement. Library exports a whole saved arrangement. Both MIDI and WAV include every stored layer. Song sketch MIDI includes named section markers. Muting a layer only changes Studio playback. Listening volume affects all previews and leaves downloads unchanged, even at zero. At 100% the app sends the WAV mix level to the audio device.
 
 WAV uses the same local piano and drum samples as playback, in 48 kHz stereo with 24-bit PCM. The loop file fits the bars exactly and includes any release still ringing from the preceding pass. Arrangements play continuously across tempo changes and keep the final release. Choose MIDI for editable notes, dynamics and tempo changes using your own sounds.
 

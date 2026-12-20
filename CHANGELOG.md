@@ -4,6 +4,13 @@ Development changes and their relevant verification are recorded here. See [proj
 
 ## Unreleased – LoopForge 2.0 development cycle
 
+### 2026-12-20 – Phase 07 (1.0.007)
+
+- Added the source-based Song Sketch Engine, with Standard, Minimal and Progressive structures, exact source preservation, shared motif/variation/groove development, section energy and contextual transitions.
+- Integrated Create Song Sketch, per-section Keep and Develop, arrangement undo/redo, protected editable copies, continuous and individual previews, Library and direct arrangement export into Studio.
+- Added optional arrangement section provenance and Keep metadata with validated draft, Library and backup round trips. Added MIDI section markers and precise nominal duration summation. Musical document schema 2 and dependencies remain unchanged. Sketch engine version is 7.0.0 and the footer is `1.0.007`.
+- Passed 70 Node regression tests, local production build, isolated production Chrome workflows and all 15 live/WAV comparisons (1,343 matched attacks). The [Phase 07 report](docs/phases/phase-07-song-sketch-engine.md) records cross-section diagnostics, actual musical examples, export and performance measurements, listening scenarios and Phase 08 recommendations.
+
 ### 2026-12-20 – Phase 06 (1.0.006)
 
 - Added seeded melodic, bass and rhythmic hook planning with recurring gestures, phrase endings, harmony-aware interval targeting, characteristic accents and space for supporting layers.

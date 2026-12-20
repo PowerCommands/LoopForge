@@ -22,6 +22,7 @@ import {
 import type { ExportFormat } from "./components/ui/export-dialog";
 import {
   cloneGeneratedLoop,
+  cloneSavedLoops,
   createSavedLoop,
   getLoopSeconds,
 } from "./music/arrangement";
@@ -39,9 +40,11 @@ import {
 } from "./music/arrangementLibrary";
 import { DEFAULT_SEQUENCE_SETTINGS, DEFAULT_SETTINGS, KEY_OPTIONS, normalizeLoopSettings, SECTION_OPTIONS } from "./music/constants";
 import { generateLoop, rerollGeneratedLoopLayer } from "./music/generator";
+import { createGenerationSeed } from "./music/random";
+import { createSongSketch, developSongSection } from "./music/songSketch";
 import { varyLoop } from "./music/variation";
 import { downloadArrangementMidi, exportLoopToMidi } from "./midi/exportMidi";
-import type { GeneratedLoop, LayerName, LayerToggles, LoopSettings, Mood, SavedLoop, ScaleType, Section, VariationStrength } from "./music/types";
+import type { GeneratedLoop, LayerName, LayerToggles, LoopSettings, Mood, SavedLoop, ScaleType, Section, SongStructure, VariationStrength } from "./music/types";
 import { APP_STORAGE_KEYS, loadStudioDraft, readStoredVolume, saveStudioDraft } from "./lib/appStorage";
 import { audibleLayersForLoop, createLoopHistory, loopHistoryReducer, loopsEqual } from "./music/loopHistory";
 import { playbackEngine } from "./playback/transport";
@@ -94,6 +97,25 @@ interface LoopNameDialogState {
   open: boolean;
   initialValue: string;
   loop: GeneratedLoop | null;
+}
+
+interface ArrangementDraft {
+  savedLoops: SavedLoop[];
+  arrangementName: string;
+  arrangementUrl: string;
+  editingArrangementId: string | null;
+  contextId: number;
+}
+
+interface ArrangementHistory {
+  current: ArrangementDraft;
+  undo: ArrangementDraft[];
+  redo: ArrangementDraft[];
+  nextContextId: number;
+}
+
+function createArrangementHistory(draft: Omit<ArrangementDraft, "contextId">): ArrangementHistory {
+  return { current: { ...draft, contextId: 0 }, undo: [], redo: [], nextContextId: 1 };
 }
 
 function getCookieValue(name: string): string | null {
@@ -245,10 +267,14 @@ export default function App() {
     return getCookieValue(AUTOPLAY_STORAGE_KEY) === "true";
   });
   const [volume, setVolume] = useState(() => typeof window === "undefined" ? 0.3 : readStoredVolume());
-  const [savedLoops, setSavedLoops] = useState<SavedLoop[]>(initialStudioDraft.savedLoops);
-  const [arrangementName, setArrangementName] = useState(initialStudioDraft.arrangementName);
-  const [arrangementUrl, setArrangementUrl] = useState(initialStudioDraft.arrangementUrl);
-  const [editingArrangementId, setEditingArrangementId] = useState<string | null>(initialStudioDraft.editingArrangementId);
+  const [arrangementHistory, setArrangementHistory] = useState(() => createArrangementHistory({
+    savedLoops: initialStudioDraft.savedLoops,
+    arrangementName: initialStudioDraft.arrangementName,
+    arrangementUrl: initialStudioDraft.arrangementUrl,
+    editingArrangementId: initialStudioDraft.editingArrangementId,
+  }));
+  const { savedLoops, arrangementName, arrangementUrl, editingArrangementId } = arrangementHistory.current;
+  const [sketchStatus, setSketchStatus] = useState<string | null>(null);
   const [initialLibrary] = useState(loadLibraryState);
   const [storedArrangements, setStoredArrangements] = useState(initialLibrary.arrangements);
   const [libraryError, setLibraryError] = useState(initialLibrary.error);
@@ -269,6 +295,28 @@ export default function App() {
     ? "Clear Keep on a layer with musical material to enable Vary."
     : "Generate a loop to create variations.";
   const topBarStatus = `${currentLoop.settings.key} ${currentLoop.settings.scale} · ${currentLoop.settings.tempo} BPM · ${SECTION_LABELS[currentLoop.settings.section]}`;
+
+  const updateArrangementLoops = (update: (loops: SavedLoop[]) => SavedLoop[]) => {
+    setArrangementHistory((previous) => {
+      const next = update(previous.current.savedLoops);
+      if (next === previous.current.savedLoops) return previous;
+      return {
+        ...previous,
+        current: { ...previous.current, savedLoops: next },
+        undo: [...previous.undo, previous.current],
+        redo: [],
+      };
+    });
+  };
+
+  // Name and URL edits belong to the whole arrangement draft, including its
+  // earlier section revisions. Starting a new sketch creates a new context.
+  const updateArrangementDetails = (details: Partial<Pick<ArrangementDraft, "arrangementName" | "arrangementUrl">>) => {
+    setArrangementHistory((previous) => {
+      const update = (draft: ArrangementDraft) => draft.contextId === previous.current.contextId ? { ...draft, ...details } : draft;
+      return { ...previous, current: update(previous.current), undo: previous.undo.map(update), redo: previous.redo.map(update) };
+    });
+  };
 
   useEffect(() => {
     if (wavExport?.stage !== "done") return;
@@ -551,7 +599,7 @@ export default function App() {
 
   const appendLoopToArrangement = (loopToSave: GeneratedLoop, name: string) => {
     const nextSavedLoop = createSavedLoop(loopToSave, name);
-    setSavedLoops((current) => [...current, nextSavedLoop]);
+    updateArrangementLoops((current) => [...current, nextSavedLoop]);
     return nextSavedLoop;
   };
 
@@ -578,20 +626,17 @@ export default function App() {
   };
 
   const handleRenameSavedLoop = (id: string, name: string) => {
-    setSavedLoops((current) =>
-      current.map((savedLoop) =>
-        savedLoop.id === id
-          ? {
-              ...savedLoop,
-              name,
-            }
-          : savedLoop,
-      ),
-    );
+    setArrangementHistory((previous) => {
+      const update = (draft: ArrangementDraft) => draft.contextId === previous.current.contextId ? {
+        ...draft,
+        savedLoops: draft.savedLoops.map((savedLoop) => savedLoop.id === id ? { ...savedLoop, name } : savedLoop),
+      } : draft;
+      return { ...previous, current: update(previous.current), undo: previous.undo.map(update), redo: previous.redo.map(update) };
+    });
   };
 
   const handleReorderSavedLoops = (sourceId: string, targetId: string) => {
-    setSavedLoops((current) => {
+    updateArrangementLoops((current) => {
       const sourceIndex = current.findIndex((savedLoop) => savedLoop.id === sourceId);
       const targetIndex = current.findIndex((savedLoop) => savedLoop.id === targetId);
 
@@ -607,13 +652,94 @@ export default function App() {
   };
 
   const handleRemoveSavedLoop = (id: string) => {
-    setSavedLoops((current) => current.filter((savedLoop) => savedLoop.id !== id));
+    updateArrangementLoops((current) => current.filter((savedLoop) => savedLoop.id !== id));
     dispatchLoop({ type: "detach", savedLoopId: id });
+    setSketchStatus(null);
   };
 
   const handleClearSavedLoops = () => {
-    setSavedLoops([]);
+    updateArrangementLoops(() => []);
     dispatchLoop({ type: "detach" });
+    setSketchStatus(null);
+  };
+
+  const handleCreateSongSketch = (structure: SongStructure) => {
+    try {
+      const sections = createSongSketch(currentLoop, structure, createGenerationSeed());
+      stopPlayback();
+      setArrangementHistory((previous) => ({
+        current: {
+          savedLoops: sections,
+          arrangementName: `${currentLoop.settings.key} ${currentLoop.settings.scale} Song Sketch`,
+          arrangementUrl: "",
+          editingArrangementId: null,
+          contextId: previous.nextContextId,
+        },
+        undo: [...previous.undo, previous.current],
+        redo: [],
+        nextContextId: previous.nextContextId + 1,
+      }));
+      dispatchLoop({ type: "detach" });
+      setSketchStatus(`${sections.length} related sections created from the current loop. Play the sketch or preview a section.`);
+    } catch (cause) {
+      console.error(cause);
+      setSketchStatus("The song sketch could not be created. Try a different source idea.");
+    }
+  };
+
+  const handleKeepSongSection = (id: string, kept: boolean) => {
+    updateArrangementLoops((current) => current.map((savedLoop) => savedLoop.id === id && savedLoop.songSection
+      ? { ...savedLoop, songSection: { ...savedLoop.songSection, kept } }
+      : savedLoop));
+    if (kept && editingSavedLoopId === id) {
+      dispatchLoop({ type: "detach", savedLoopId: id });
+      setSketchStatus("Section kept. The open Studio idea is now an independent copy.");
+    } else {
+      setSketchStatus(null);
+    }
+  };
+
+  const handleDevelopSongSection = (id: string) => {
+    const index = savedLoops.findIndex((savedLoop) => savedLoop.id === id);
+    const original = savedLoops[index];
+    if (!original?.songSection || original.songSection.kept) return;
+    try {
+      const next = developSongSection(savedLoops, index, variationStrength, preservedLayers, createGenerationSeed());
+      const developed = next[index];
+      if (loopsEqual(original.loop, developed.loop)) {
+        setSketchStatus("No compatible development found. Change variation strength or clear Keep on another layer.");
+        return;
+      }
+      updateArrangementLoops(() => next);
+      if (editingSavedLoopId === id) dispatchLoop({ type: "detach", savedLoopId: id });
+      if (playbackModeRef.current === "arrangement" || playbackModeRef.current === "preview") stopPlayback();
+      setSketchStatus(`${original.name} developed. Use arrangement Undo and Redo to compare.${editingSavedLoopId === id ? " Reopen the section to edit the new version." : ""}`);
+      if (autoplay) void startOneShotPlayback(developed.loop);
+    } catch (cause) {
+      console.error(cause);
+      setSketchStatus("The section could not be developed. Try another strength or Keep selection.");
+    }
+  };
+
+  const handleArrangementHistory = (direction: "undo" | "redo") => {
+    const previous = arrangementHistory;
+    const next = direction === "undo" ? previous.undo[previous.undo.length - 1] : previous.redo[0];
+    if (!next) return;
+    setArrangementHistory({
+      ...previous,
+      current: next,
+      undo: direction === "undo" ? previous.undo.slice(0, -1) : [...previous.undo, previous.current],
+      redo: direction === "undo" ? [previous.current, ...previous.redo] : previous.redo.slice(1),
+    });
+    if (editingSavedLoopId) {
+      const before = savedLoops.find((savedLoop) => savedLoop.id === editingSavedLoopId);
+      const after = next.savedLoops.find((savedLoop) => savedLoop.id === editingSavedLoopId);
+      if (!before || !after || after.songSection?.kept || !loopsEqual(before.loop, after.loop)) {
+        dispatchLoop({ type: "detach", savedLoopId: editingSavedLoopId });
+      }
+    }
+    if (playbackModeRef.current === "arrangement" || playbackModeRef.current === "preview") stopPlayback();
+    setSketchStatus(null);
   };
 
   const handleSaveArrangement = () => {
@@ -630,12 +756,7 @@ export default function App() {
                 name: arrangementName.trim(),
                 url: arrangementUrl.trim(),
                 tempo: savedLoops[0]?.loop.settings.tempo ?? arrangement.tempo,
-                loops: savedLoops.map((savedLoop) => ({
-                  id: savedLoop.id,
-                  name: savedLoop.name,
-                  seconds: savedLoop.seconds,
-                  loop: cloneGeneratedLoop(savedLoop.loop),
-                })),
+                loops: cloneSavedLoops(savedLoops),
               }
             : arrangement,
         ),
@@ -645,9 +766,8 @@ export default function App() {
       setStoredArrangements((current) => [arrangement, ...current]);
     }
 
-    setEditingArrangementId(null);
-    setArrangementName("");
-    setArrangementUrl("");
+    setArrangementHistory(createArrangementHistory({ savedLoops, arrangementName: "", arrangementUrl: "", editingArrangementId: null }));
+    setSketchStatus(null);
     setActiveView("library");
   };
 
@@ -678,16 +798,17 @@ export default function App() {
     setPreservedLayers(studioDraft.preservedLayers);
     setVariationStrength(studioDraft.variationStrength);
     setVariationStatus(null);
-    setSavedLoops(studioDraft.savedLoops);
-    setArrangementName(studioDraft.arrangementName);
-    setArrangementUrl(studioDraft.arrangementUrl);
-    setEditingArrangementId(studioDraft.editingArrangementId);
+    setArrangementHistory(createArrangementHistory({
+      savedLoops: studioDraft.savedLoops, arrangementName: studioDraft.arrangementName,
+      arrangementUrl: studioDraft.arrangementUrl, editingArrangementId: studioDraft.editingArrangementId,
+    }));
+    setSketchStatus(null);
     setVolume(readStoredVolume());
     const storedTheme = window.localStorage.getItem(APP_STORAGE_KEYS.theme);
     setTheme(storedTheme === "light" || storedTheme === "dark" || storedTheme === "system" ? storedTheme : "dark");
   };
 
-  const handleExportArrangement = ({ loops, name }: StoredArrangement, format: ExportFormat) => {
+  const handleExportArrangement = ({ loops, name }: Pick<StoredArrangement, "loops" | "name">, format: ExportFormat) => {
     if (format === "midi") {
       downloadArrangementMidi(loops, name);
       return;
@@ -697,17 +818,11 @@ export default function App() {
   };
 
   const handleEditArrangement = (arrangement: StoredArrangement) => {
-    setSavedLoops(
-      arrangement.loops.map((loop) => ({
-        id: loop.id,
-        name: loop.name,
-        seconds: loop.seconds,
-        loop: cloneGeneratedLoop(loop.loop),
-      })),
-    );
-    setArrangementName(arrangement.name);
-    setArrangementUrl(arrangement.url);
-    setEditingArrangementId(arrangement.id);
+    setArrangementHistory(createArrangementHistory({
+      savedLoops: cloneSavedLoops(arrangement.loops), arrangementName: arrangement.name,
+      arrangementUrl: arrangement.url, editingArrangementId: arrangement.id,
+    }));
+    setSketchStatus(null);
     dispatchLoop({ type: "detach" });
     setActiveView("studio");
   };
@@ -715,11 +830,14 @@ export default function App() {
   const handleEditSavedLoop = (savedLoop: SavedLoop) => {
     stopPlayback();
     const loop = cloneGeneratedLoop(savedLoop.loop);
-    dispatchLoop({ type: "open", loop, editingSavedLoopId: savedLoop.id });
+    dispatchLoop({ type: "open", loop, editingSavedLoopId: savedLoop.songSection?.kept ? null : savedLoop.id });
     setSettings(loop.settings);
     setAudibleLayers(audibleLayersForLoop(loop));
     setPreservedLayers(NO_PRESERVED_LAYERS);
     setVariationStatus(null);
+    setSketchStatus(savedLoop.songSection?.kept
+      ? "Kept section opened as an independent idea. Unkeep and reopen to update its arrangement entry."
+      : null);
     setActiveView("studio");
   };
 
@@ -765,7 +883,14 @@ export default function App() {
   const handleCurrentLoopSave = () => {
     dispatchLoop({ type: "save" });
     if (!editingSavedLoopId) return;
-    setSavedLoops((current) => current.map((savedLoop) => savedLoop.id === editingSavedLoopId ? {
+    const target = savedLoops.find((savedLoop) => savedLoop.id === editingSavedLoopId);
+    if (target?.songSection?.kept) {
+      dispatchLoop({ type: "detach", savedLoopId: editingSavedLoopId });
+      setSketchStatus("Section kept. The Studio idea was saved independently.");
+      return;
+    }
+    if (!target || loopsEqual(target.loop, currentLoop)) return;
+    updateArrangementLoops((current) => current.map((savedLoop) => savedLoop.id === editingSavedLoopId ? {
       ...savedLoop,
       seconds: getLoopSeconds(currentLoop),
       loop: cloneGeneratedLoop(currentLoop),
@@ -779,10 +904,8 @@ export default function App() {
     setStoredArrangements((current) => current.filter((item) => item.id !== arrangement.id));
 
     if (editingArrangementId === arrangement.id) {
-      setEditingArrangementId(null);
-      setArrangementName("");
-      setArrangementUrl("");
-      setSavedLoops([]);
+      setArrangementHistory(createArrangementHistory({ savedLoops: [], arrangementName: "", arrangementUrl: "", editingArrangementId: null }));
+      setSketchStatus(null);
       dispatchLoop({ type: "detach" });
     }
   };
@@ -889,17 +1012,30 @@ export default function App() {
               arrangementName={arrangementName}
               arrangementUrl={arrangementUrl}
               isEditingArrangement={editingArrangementId !== null}
+              canCreateSketch={Object.values(currentContent).some(Boolean)}
+              sketchStatus={sketchStatus}
+              preservedLayers={preservedLayers}
+              variationStrength={variationStrength}
+              canUndo={arrangementHistory.undo.length > 0}
+              canRedo={arrangementHistory.redo.length > 0}
+              isExportingWav={isExportingWav}
+              onCreateSketch={handleCreateSongSketch}
+              onKeepSection={handleKeepSongSection}
+              onDevelopSection={handleDevelopSongSection}
+              onUndo={() => handleArrangementHistory("undo")}
+              onRedo={() => handleArrangementHistory("redo")}
               onRename={handleRenameSavedLoop}
               onReorder={handleReorderSavedLoops}
               onRemove={handleRemoveSavedLoop}
               onClearAll={handleClearSavedLoops}
               onPlayLoop={handlePreviewSavedLoop}
               onEditLoop={handleEditSavedLoop}
-              onArrangementNameChange={setArrangementName}
-              onArrangementUrlChange={setArrangementUrl}
+              onArrangementNameChange={(name) => updateArrangementDetails({ arrangementName: name })}
+              onArrangementUrlChange={(url) => updateArrangementDetails({ arrangementUrl: url })}
               onPlayArrangement={handlePlayArrangement}
               onStopArrangement={handleStop}
               onSaveArrangement={handleSaveArrangement}
+              onExportArrangement={(format) => handleExportArrangement({ loops: savedLoops, name: arrangementName.trim() || "Song Sketch" }, format)}
             />
           ) : null
         }

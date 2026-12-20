@@ -38,7 +38,8 @@ try {
   ], { windowsHide: true, stdio: "ignore" });
   chrome.on("error", result.reject);
   chrome.on("exit", (code) => result.reject(new Error(`Browser exited before reporting (${code})`)));
-  timeout = setTimeout(() => result.reject(new Error("Audio test timed out")), 150000);
+  // The song sketch comparison includes complete, real-time section playback.
+  timeout = setTimeout(() => result.reject(new Error("Audio test timed out")), 210000);
   const { rows, error } = JSON.parse(await result.promise);
   console.table(rows);
   if (error) throw new Error(error);

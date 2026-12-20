@@ -1,4 +1,5 @@
 import type { GeneratedLoop, SavedLoop } from "../music/types";
+import { getArrangementSeconds } from "../music/arrangement";
 import { createSampleRack, prepareAudio, type AudioPlan } from "./render";
 import { AudioRenderError, SAMPLE_RATE } from "./samples";
 
@@ -33,7 +34,7 @@ export function createLoopWavFilename(loop: GeneratedLoop): string {
 export function createArrangementWavFilename(name: string, savedLoops: SavedLoop[]): string {
   const safeName = sanitizeFilenamePart(name).replace(/\.+$/, "");
   const tempo = savedLoops[0]?.loop.settings.tempo ?? 120;
-  const seconds = savedLoops.reduce((total, savedLoop) => total + savedLoop.seconds, 0);
+  const seconds = getArrangementSeconds(savedLoops);
 
   return `${safeName.length > 0 ? safeName : "loop-forge-arrangement"}_${tempo}_${seconds}sec.wav`;
 }

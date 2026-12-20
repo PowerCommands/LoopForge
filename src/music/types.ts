@@ -2,6 +2,8 @@ export type ScaleType = "Major" | "Minor";
 export type Mood = "Balanced" | "Dark" | "Bright" | "Sparse" | "Intense" | "Calm";
 export type LoopLength = 2 | 4;
 export type Section = "intro" | "verse" | "chorus" | "bridge" | "outro";
+export type SongStructure = "standard" | "minimal" | "progressive";
+export type SongSectionRole = Section | "pre-chorus" | "breakdown" | "development" | "reprise" | "main-theme";
 export type LayerName = "chords" | "melody" | "bass" | "drums";
 export type VariationStrength = "subtle" | "moderate" | "strong";
 export type NoteLayerName = "chords" | "melody" | "bass";
@@ -122,4 +124,19 @@ export interface SavedLoop {
   name: string;
   seconds: number;
   loop: GeneratedLoop;
+  songSection?: SongSectionMetadata;
+}
+
+/** Arrangement-level provenance and creative preservation for a developed song section. */
+export interface SongSectionMetadata {
+  structure: SongStructure;
+  role: SongSectionRole;
+  occurrence: number;
+  sourceLoopId: string;
+  sourceRevisionId: string;
+  sourceMotifId: string;
+  sketchSeed: number;
+  seed: number;
+  engineVersion: string;
+  kept: boolean;
 }

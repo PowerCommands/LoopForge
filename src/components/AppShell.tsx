@@ -33,7 +33,7 @@ export function AppShell({ topBar, content, leftSidebar, mainWorkspace, rightSid
       </div>
       <footer className="border-t border-border/80 bg-white/30 px-[5%] py-4 text-sm text-muted-foreground backdrop-blur-xl dark:bg-black/10">
         <div className="flex flex-col gap-1">
-          <p className="m-0">Loop Forge Version 1.0.006 developed by PainKiller Productions</p>
+          <p className="m-0">Loop Forge Version 1.0.007 developed by PainKiller Productions</p>
           <p className="m-0">
             Github:{" "}
             <a

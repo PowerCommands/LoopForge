@@ -1,6 +1,7 @@
-import { requireId, requireRecord, requireString } from "./documentValidation";
+import { requireBoolean, requireId, requireInteger, requireRecord, requireString } from "./documentValidation";
+import { SONG_SECTION_ROLE_OPTIONS, SONG_STRUCTURE_OPTIONS } from "./constants";
 import { parseMusicalDocument } from "./musicalDocument";
-import type { GeneratedLoop, SavedLoop } from "./types";
+import type { GeneratedLoop, SavedLoop, SongSectionMetadata } from "./types";
 
 export function getDefaultLoopName(savedLoops: SavedLoop[]): string {
   return `Loop ${savedLoops.length + 1}`;
@@ -11,7 +12,7 @@ export function getLoopSeconds(loop: GeneratedLoop): number {
 }
 
 export function getArrangementSeconds(savedLoops: SavedLoop[]): number {
-  return savedLoops.reduce((total, savedLoop) => total + savedLoop.seconds, 0);
+  return Math.round(savedLoops.reduce((total, { loop }) => total + (loop.totalBeats * 60) / loop.settings.tempo, 0));
 }
 
 export function normalizeGeneratedLoop(loop: unknown): GeneratedLoop {
@@ -42,6 +43,28 @@ export function normalizeSavedLoop(value: unknown): SavedLoop {
         ? Math.round(savedLoop.seconds)
         : getLoopSeconds(loop),
     loop,
+    ...(savedLoop.songSection !== undefined && { songSection: parseSongSection(savedLoop.songSection) }),
+  };
+}
+
+function parseSongSection(value: unknown): SongSectionMetadata {
+  const record = requireRecord(value, "Song section");
+  const structure = SONG_STRUCTURE_OPTIONS.find((option) => option === record.structure);
+  const role = SONG_SECTION_ROLE_OPTIONS.find((option) => option === record.role);
+  if (!structure || !role) {
+    throw new Error("Song section structure or role is invalid.");
+  }
+  return {
+    structure,
+    role,
+    occurrence: requireInteger(record.occurrence, "Song section occurrence", 1, Number.MAX_SAFE_INTEGER),
+    sourceLoopId: requireId(record.sourceLoopId, "Song source loop identifier"),
+    sourceRevisionId: requireId(record.sourceRevisionId, "Song source revision identifier"),
+    sourceMotifId: requireId(record.sourceMotifId, "Song source motif identifier"),
+    sketchSeed: requireInteger(record.sketchSeed, "Song sketch seed", 0, 0xffffffff),
+    seed: requireInteger(record.seed, "Song section seed", 0, 0xffffffff),
+    engineVersion: requireId(record.engineVersion, "Song sketch engine version"),
+    kept: requireBoolean(record.kept, "Song section keep"),
   };
 }
 

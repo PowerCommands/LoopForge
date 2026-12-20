@@ -4,6 +4,7 @@ import { getPerformanceEvents } from "../../src/music/performance";
 import { DEFAULT_SETTINGS } from "../../src/music/constants";
 import { generateLoop } from "../../src/music/generator";
 import { varyLoop } from "../../src/music/variation";
+import { createSongSketch } from "../../src/music/songSketch";
 import { rate, check, compare, readWav } from "./measure";
 
 const muted = { chords: false, melody: false, bass: false, drums: false };
@@ -127,7 +128,7 @@ export async function verify(rows) {
     await Promise.all([engine.preload(), engine.preload()]);
     const recorder = await installRecorder(straight);
 
-    async function run(name, loops, arrangement = false) {
+    async function run(name, loops, arrangement = false, variableRelease = false) {
       recorder.reset();
       const { starts, frames } = expectedTiming(loops);
       const gain = 0.37;
@@ -143,7 +144,11 @@ export async function verify(rows) {
       const length = wav[0].length;
       // These arrangements have a held piano note ending exactly at the
       // endpoint. A full piano release should extend playback by one second.
-      check(length === frames + (arrangement ? rate : 0), `${name} length ${length}`);
+      if (variableRelease) {
+        check(length >= frames && length <= frames + rate, `${name} length ${length}`);
+      } else {
+        check(length === frames + (arrangement ? rate : 0), `${name} length ${length}`);
+      }
       const first = origin + (arrangement ? 0 : frames);
       const live = await recorder.read(first, length);
       if (arrangement) {
@@ -216,6 +221,9 @@ export async function verify(rows) {
     await run("relaxed swing 60", [relaxed]);
     await run("driving keep bass 180", [drivingVariation]);
 
+    const sketch = createSongSketch(driving, "minimal", 707);
+    await run("six-section song sketch", sketch.map(({ loop }) => loop), true, true);
+
     const cancelled = engine.play(straight);
     engine.stop();
     check(!await cancelled, "Stopped request started playback");
@@ -264,6 +272,29 @@ export async function verify(rows) {
     check(updates > 0 && bytes.byteLength === 44 + (frames + rate) * 6, "Long render blocked or lost frames");
     rows.push({ name: "12 sections", notes: starts.length, frames: frames + rate,
       renderMs: Math.round(performance.now() - before), updates });
+
+    const sketchSource = generateLoop({
+      ...DEFAULT_SETTINGS, mood: "Dark", key: "Eb", scale: "Minor", tempo: 80, length: 4, section: "verse",
+      sequence: { ...DEFAULT_SETTINGS.sequence, groove: "swing", density: "medium" },
+    }, 708);
+    const longerSketch = createSongSketch(sketchSource, "standard", 709).map(({ loop }) => loop);
+    const longerTiming = expectedTiming(longerSketch);
+    const longerBefore = performance.now();
+    let longerUpdates = 0;
+    const longerTimer = setInterval(() => longerUpdates++, 25);
+    try {
+      const longerBytes = await exportBytes(longerSketch, true);
+      const renderMs = Math.round(performance.now() - longerBefore);
+      const length = (longerBytes.byteLength - 44) / 6;
+      const header = new DataView(longerBytes);
+      check(header.getUint32(24, true) === rate && header.getUint16(22, true) === 2
+        && header.getUint16(34, true) === 24 && header.getUint32(40, true) === length * 6, "Unexpected long sketch WAV format");
+      check(longerUpdates > 0 && length >= longerTiming.frames && length <= longerTiming.frames + rate,
+        "Long song sketch render blocked or lost frames");
+      rows.push({ name: "long standard sketch", notes: longerTiming.starts.length, frames: length, renderMs, updates: longerUpdates });
+    } finally {
+      clearInterval(longerTimer);
+    }
   } finally {
     engine.dispose();
     window.fetch = fetchSample;

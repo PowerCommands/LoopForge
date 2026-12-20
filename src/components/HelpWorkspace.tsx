@@ -22,9 +22,14 @@ const HELP_SECTIONS = [
       "Save stores the current edited loop state so the Current Loop summary follows your latest approved version. Add creates a new named loop in the arrangement from the current Piano Roll so you can build a song structure with several loop ideas.",
   },
   {
+    title: "Song Sketch",
+    body:
+      "Find a promising current loop, choose Standard, Minimal, or Progressive in the Arrangement panel, then select Create Song Sketch. The related sections include a kept copy of your source idea. The current loop stays available in Studio. Creating a new sketch over an existing draft requires confirmation, and Arrangement Undo restores the previous draft. A saved Library arrangement remains available as its own idea. Preview the full sketch with Arrangement Play or hear an individual section. Keep section protects an entire saved section. To develop an unlocked section, set the Studio layer Keep choices and variation strength, then press Develop in that section. Arrangement Undo and Redo compare accepted versions, independently of the piano roll history. Open a section in the piano roll to edit it. Kept sections open as editable copies. Unkeep and reopen to update a kept arrangement entry, or select Add to keep an edited copy separately.",
+  },
+  {
     title: "Arrangement",
     body:
-      "The Arrangement panel on the right is where you collect loops into a draft song structure. You can rename loops, drag to reorder them, preview them, reopen a loop for editing, remove loops, and save the arrangement to the library.",
+      "The Arrangement panel on the right is where you collect loops into a draft song structure or develop related sections automatically. You can rename loops, drag to reorder them, preview them, reopen a loop for editing, remove loops, save the arrangement to the Library, or export the whole draft directly as MIDI or WAV.",
   },
   {
     title: "Library",
@@ -34,7 +39,7 @@ const HELP_SECTIONS = [
   {
     title: "Playback and Export",
     body:
-      "Use Space to play or stop the Studio loop. Mute layers to focus on one part. Saved previews, arrangement playback and exports include every layer. Volume only changes what you hear. At 100% the listening level matches the WAV level. Export a loop from Studio or a saved arrangement from Library. WAV uses the playback samples at 48 kHz in 24-bit stereo. Loop files fit the bars exactly and include the previous pass’s ringing notes. Arrangements let the last notes ring out. MIDI keeps editable notes and tempo changes for your own instruments.",
+      "Use Space to play or stop the Studio loop. Mute layers to focus on one part. Saved previews, arrangement playback and exports include every layer. Volume only changes what you hear. At 100% the listening level matches the WAV level. Export a loop or complete arrangement from Studio, or a saved arrangement from Library. WAV uses the playback samples at 48 kHz in 24-bit stereo. Loop files fit the bars exactly and include the previous pass’s ringing notes. Arrangements let the last notes ring out. MIDI keeps editable notes and tempo changes for your own instruments.",
   },
   {
     title: "Lyrics",
@@ -49,7 +54,7 @@ const HELP_SECTIONS = [
   {
     title: "Typical Workflow",
     body:
-      "Generate and listen in Studio. Keep promising layers, vary the idea and compare versions. Refine in the Piano Roll, Save an approved edit, then Add the loop to the Arrangement. Collect further ideas and save the arrangement to Library for lyrics or export.",
+      "Generate and listen in Studio. Keep promising layers, vary the idea and compare versions. Refine in the Piano Roll, Save an approved edit, then create a song sketch or add the loop to an arrangement manually. Develop sections, save the arrangement to Library for lyrics, or export for further production.",
   },
 ] as const;
 

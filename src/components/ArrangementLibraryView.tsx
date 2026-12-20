@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from "react";
 import type { StoredArrangement } from "../music/arrangementLibrary";
 import { getArrangementSeconds } from "../music/arrangement";
+import { SONG_SECTION_LABELS } from "../music/songSketch";
 import { useConfirmDialog } from "./ui/confirm-dialog";
 import { ExportDialog, type ExportFormat } from "./ui/export-dialog";
 import { Button } from "./ui/button";
@@ -129,14 +130,7 @@ export function ArrangementLibraryView({
                 <tbody>
                   {sortedArrangements.map((arrangement) => {
                     const isExpanded = expandedIds.includes(arrangement.id);
-                    const arrangementSeconds = getArrangementSeconds(
-                      arrangement.loops.map((loop) => ({
-                        id: loop.id,
-                        name: loop.name,
-                        seconds: loop.seconds,
-                        loop: loop.loop,
-                      })),
-                    );
+                    const arrangementSeconds = getArrangementSeconds(arrangement.loops);
 
                     return (
                       <Fragment key={arrangement.id}>
@@ -240,7 +234,8 @@ export function ArrangementLibraryView({
                                     <p className="mt-2 text-sm text-muted-foreground">
                                       {loop.loop.settings.key} {loop.loop.settings.scale} · {loop.loop.settings.tempo} BPM ·{" "}
                                       {loop.loop.settings.mood} ·{" "}
-                                      {loop.loop.settings.section.charAt(0).toUpperCase() + loop.loop.settings.section.slice(1)}
+                                      {SONG_SECTION_LABELS[loop.songSection?.role ?? loop.loop.settings.section]}
+                                      {loop.songSection?.kept && " · Kept section"}
                                     </p>
                                     <p className="mt-2 text-sm text-muted-foreground">
                                       {loop.loop.chords.length > 0

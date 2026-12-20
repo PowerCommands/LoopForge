@@ -9,6 +9,8 @@ import type {
   SequenceSettings,
   SequenceStyle,
   SequenceVariation,
+  SongSectionRole,
+  SongStructure,
 } from "./types";
 
 export const KEY_OPTIONS = [
@@ -34,6 +36,8 @@ export const SEQUENCE_STYLE_OPTIONS: SequenceStyle[] = ["straight", "syncopated"
 export const SEQUENCE_GROOVE_OPTIONS: SequenceGroove[] = ["straight", "swing", "triplet"];
 export const SEQUENCE_REGISTER_OPTIONS: SequenceRegister[] = ["low", "mid", "high", "wide"];
 export const SECTION_OPTIONS: Section[] = ["intro", "verse", "chorus", "bridge", "outro"];
+export const SONG_STRUCTURE_OPTIONS: SongStructure[] = ["standard", "minimal", "progressive"];
+export const SONG_SECTION_ROLE_OPTIONS: SongSectionRole[] = [...SECTION_OPTIONS, "pre-chorus", "breakdown", "development", "reprise", "main-theme"];
 
 export const DEFAULT_SEQUENCE_SETTINGS: SequenceSettings = {
   patternLength: 16,

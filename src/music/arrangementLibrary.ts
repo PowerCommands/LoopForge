@@ -1,14 +1,9 @@
-import { cloneGeneratedLoop, normalizeSavedLoop } from "./arrangement";
+import { cloneSavedLoops, normalizeSavedLoop } from "./arrangement";
 import { APP_STORAGE_KEYS } from "../lib/storageKeys";
 import { requireArray, requireId, requireNumber, requireRecord, requireString, requireUniqueIds } from "./documentValidation";
 import type { SavedLoop } from "./types";
 
-export interface StoredArrangementLoop {
-  id: string;
-  name: string;
-  seconds: number;
-  loop: SavedLoop["loop"];
-}
+export type StoredArrangementLoop = SavedLoop;
 
 export interface StoredArrangement {
   id: string;
@@ -32,12 +27,7 @@ export function createStoredArrangement(name: string, url: string, savedLoops: S
     createdAt: new Date().toISOString(),
     text1: "",
     text2: "",
-    loops: savedLoops.map((savedLoop) => ({
-      id: savedLoop.id,
-      name: savedLoop.name,
-      seconds: savedLoop.seconds,
-      loop: cloneGeneratedLoop(savedLoop.loop),
-    })),
+    loops: cloneSavedLoops(savedLoops),
   };
 }
 

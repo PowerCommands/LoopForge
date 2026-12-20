@@ -6,7 +6,7 @@ import { describeMusicalIdentity, developMelody } from "./motif";
 import { createGenerationSeed, createRandomStream, type RandomSource } from "./random";
 import type { ChordEvent, DrumEvent, GeneratedLoop, LayerName, LayerToggles, MusicalEvent, TimedNote, VariationStrength } from "./types";
 
-export const VARIATION_ENGINE_VERSION = "5.0.0";
+export const VARIATION_ENGINE_VERSION = "6.0.0";
 const LAYERS = ["chords", "melody", "bass", "drums"] as const;
 const EPSILON = 1e-8;
 
@@ -228,7 +228,9 @@ function varyChords(loop: GeneratedLoop, strength: VariationStrength, preserved:
     const spanEnd = intent.time + intent.duration;
     const sourceAttacks = [...new Set(source.notes.map((note) => note.time))];
     const response = intent.bar % 2 === 1;
-    const rhythmic = strength === "strong" && intent.duration >= 1.5;
+    const activeKeptLine = (preserved.bass && bass.length / intent.duration >= 1.5)
+      || (preserved.melody && melody.length / intent.duration >= 1.5);
+    const rhythmic = strength === "strong" && intent.duration >= 1.5 && !activeKeptLine;
     const offset = applyGrooveToBeat(intent.time + intent.duration / 2, loop.settings.sequence.groove);
     const attacks = rhythmic ? [intent.time, offset].filter((time) => time < spanEnd) : sourceAttacks;
     return {
@@ -270,7 +272,9 @@ function varyChords(loop: GeneratedLoop, strength: VariationStrength, preserved:
   return incompatible ? loop.chords : varied;
 }
 
-function varyBass(loop: GeneratedLoop, chords: ChordEvent[], strength: VariationStrength, random: RandomSource): TimedNote[] {
+function varyBass(
+  loop: GeneratedLoop, chords: ChordEvent[], strength: VariationStrength, random: RandomSource, primary: boolean,
+): TimedNote[] {
   const ordered = [...loop.bass].sort((a, b) => a.time - b.time);
   // Authored overlapping/polyphonic bass and legacy spills are intentional
   // stored music. Use performance changes when structural retiming would
@@ -280,8 +284,19 @@ function varyBass(loop: GeneratedLoop, chords: ChordEvent[], strength: Variation
     return loop.bass.map((note) => isWithinLoop(note, loop) ? { ...note, velocity: varyVelocity(note.velocity, strength, random) } : note);
   }
   const harmony = [...chords].sort((a, b) => a.time - b.time);
+  const sourceHarmony = [...loop.chords].sort((a, b) => a.time - b.time);
   const result: TimedNote[] = [];
   const step = 4 / getRhythmicStepCount(loop.settings.sequence);
+  const moderateEndings = new Map<number, string>();
+  if (strength === "moderate") {
+    ordered.forEach((note, index) => {
+      const bar = Math.floor(note.time / 4);
+      const previous = ordered[index - 1];
+      const span = chordAt(harmony, note.time);
+      if (bar % 2 === 1 && previous && Math.floor(previous.time / 4) === bar
+        && chordAt(harmony, previous.time) === span && !isAccent(note)) moderateEndings.set(bar, note.id);
+    });
+  }
   ordered.forEach((note, index) => {
     if (!isWithinLoop(note, loop)) {
       result.push(note);
@@ -297,7 +312,7 @@ function varyBass(loop: GeneratedLoop, chords: ChordEvent[], strength: Variation
     // Never retire the first attack in a harmonic span or an accented note.
     const nominal = note.nominalTime ?? note.time;
     const subdivision = Math.round(nominal / step);
-    const augment = strength === "strong" && response && !anchor && !isAccent(note)
+    const augment = strength === "strong" && !primary && response && !anchor && !isAccent(note)
       && subdivision % 2 === 1 && Math.abs(nominal - subdivision * step) < EPSILON
       && next && chordAt(harmony, next.time) === span;
     if (augment && result.length && result[result.length - 1].time >= bar * 4) return;
@@ -309,16 +324,32 @@ function varyBass(loop: GeneratedLoop, chords: ChordEvent[], strength: Variation
       const target = span.bassNote;
       if (anchor) pitch = target;
       else if ((!isTone(pitch, span) && pitch % 12 !== target % 12 && !approaching)
-        || (strength !== "subtle" && response && !isAccent(note) && !approaching)) {
-        const supports = span.tones.map(Note.chroma);
-        const patterns = strength === "strong" ? [target % 12, supports[2], supports[1], target % 12]
-          : [target % 12, supports[2], target % 12, supports[1]];
-        const support = patterns[index % patterns.length] ?? target % 12;
+        || (response && !isAccent(note) && !approaching
+          && (strength === "strong" || moderateEndings.get(bar) === note.id))) {
+        const supports = new Set([target % 12, ...span.tones.map(Note.chroma)]);
         const upperVoice = span.notes.length ? Math.min(...span.notes.map((voice) => voice.pitch)) - 2 : target + 15;
         const low = Math.max(0, target - 6);
         const high = Math.min(127, Math.max(low, Math.min(target + 12, upperVoice)));
-        const preferred = strength === "strong" && index % 4 === 3 ? target + 12 : pitch;
-        pitch = nearestClass(support, preferred, low, high) ?? target;
+        const relativeBeat = nominal - bar * 4;
+        const call = response ? ordered.filter((event) => Math.floor(event.time / 4) === bar - 1) : [];
+        const reference = [...call].sort((a, b) => Math.abs((a.nominalTime ?? a.time) - (bar - 1) * 4 - relativeBeat)
+          - Math.abs((b.nominalTime ?? b.time) - (bar - 1) * 4 - relativeBeat))[0];
+        const referenceSpan = reference && chordAt(sourceHarmony, reference.time);
+        const projectedPitch = reference ? target + reference.pitch - (referenceSpan?.bassNote ?? call[0].pitch) : pitch;
+        // The answer borrows its pitch direction and register motion from the
+        // actual preceding riff, then adapts it to the new harmonic function.
+        const preferred = strength === "strong" ? projectedPitch : pitch;
+        const candidates = Array.from({ length: high - low + 1 }, (_, offset) => low + offset)
+          .filter((candidate) => supports.has(candidate % 12))
+          .map((candidate) => ({
+            pitch: candidate,
+            cost: Math.abs(candidate - preferred) * 1.4 + Math.abs(candidate - pitch) * 0.35
+              + random() * 0.6,
+          })).sort((a, b) => a.cost - b.cost);
+        const ending = moderateEndings.get(bar) === note.id
+          ? candidates.find((candidate) => candidate.pitch !== pitch && Math.abs(candidate.pitch - pitch) <= 5)
+          : undefined;
+        pitch = (ending ?? candidates[0])?.pitch ?? target;
       }
       const upperVoices = [...span.notes, ...loop.melody].filter((voice) =>
         voice.time < note.time + note.duration && voice.time + voice.duration > note.time && voice.pitch > note.pitch);
@@ -390,6 +421,55 @@ function layersEqual(left: GeneratedLoop, right: GeneratedLoop, layer: LayerName
   return left[layer] === right[layer] || JSON.stringify(left[layer]) === JSON.stringify(right[layer]);
 }
 
+// Subtle touch scales the entire dynamic gesture coherently. A peak's narrow
+// dynamic band is stable across repeated interpretations, so accents do not
+// gradually converge on an unrelated performance profile.
+function subtleTouch<T extends MusicalEvent>(source: T[], performed: T[], random: RandomSource): T[] {
+  const peak = Math.max(0, ...source.map((event) => event.velocity));
+  if (!peak) return performed;
+  const center = Math.round(peak * 10) / 10;
+  const target = peak < 0.1 ? peak : Math.min(1, center + (random() * 2 - 1) * 0.018);
+  const gain = Math.max(0.955, Math.min(1.045, target / peak));
+  const accents = new Map(source.map((event) => [event.id, event.velocity]));
+  return performed.map((event) => ({ ...event, velocity: Math.min(1, (accents.get(event.id) ?? event.velocity) * gain) }));
+}
+
+function subtleLine(source: TimedNote[], performed: TimedNote[], loop: GeneratedLoop, random: RandomSource): TimedNote[] {
+  const notes = subtleTouch(source, performed, random);
+  const ordered = [...notes].sort((a, b) => a.time - b.time);
+  if (ordered.some((note, index) => !isWithinLoop(note, loop)
+    || (index > 0 && ordered[index - 1].time + ordered[index - 1].duration > note.time + EPSILON))) return notes;
+  return ordered.map((note, index) => {
+    if (note.nominalTime === undefined || note.grooveOffset === undefined || note.expressiveOffset === undefined
+      || note.duration < 0.18 || note.articulation === "manual") return note;
+    const change = loop.chords.find((chord) => chord.time > note.time);
+    const limit = Math.min(ordered[index + 1]?.time ?? loop.totalBeats, change?.time ?? loop.totalBeats, loop.totalBeats);
+    // Choose a gate in a stable, very narrow band, only where the existing
+    // phrase has space. The performed timing and silence are otherwise intact.
+    const center = Math.round(note.duration * 24) / 24;
+    const halfWidth = 1 / 96;
+    if (note.time + Math.max(note.duration, center + halfWidth) + 1 / 24 > limit) return note;
+    return { ...note, duration: center + (random() * 2 - 1) * halfWidth };
+  });
+}
+
+function subtlePerformance(
+  source: GeneratedLoop, performed: GeneratedLoop, keep: LayerToggles, stream: (layer: LayerName) => RandomSource,
+): GeneratedLoop {
+  const chordVoices = keep.chords ? [] : subtleTouch(
+    source.chords.flatMap((span) => span.notes), performed.chords.flatMap((span) => span.notes), stream("chords"));
+  const chordById = new Map(chordVoices.map((note) => [note.id, note]));
+  return {
+    ...performed,
+    chords: keep.chords ? source.chords : performed.chords.map((span) => ({
+      ...span, notes: span.notes.map((note) => chordById.get(note.id) ?? note),
+    })),
+    melody: keep.melody ? source.melody : subtleLine(source.melody, performed.melody, source, stream("melody")),
+    bass: keep.bass ? source.bass : subtleLine(source.bass, performed.bass, source, stream("bass")),
+    drums: keep.drums ? source.drums : subtleTouch(source.drums, performed.drums, stream("drums")),
+  };
+}
+
 /** Reinterpret a stored musical idea, with the original events as the source. */
 export function varyLoop(
   loop: GeneratedLoop, strength: VariationStrength, preservedLayers: LayerToggles, variationSeed = createGenerationSeed(),
@@ -401,17 +481,25 @@ export function varyLoop(
   const revisionSeed = Math.floor(createRandomStream(seed, `${identity.fingerprint}:${strength}:${configuration}`)() * 0x100000000);
   const id = `variation-${revisionSeed.toString(36)}-${seed.toString(36)}`;
   const stream = (layer: LayerName) => createRandomStream(seed, `variation:${layer}:${identity.fingerprint}`);
-  const chords = preservedLayers.chords || loop.chords.every((span) => !span.notes.length)
+  const chords = strength === "subtle" || preservedLayers.chords || loop.chords.every((span) => !span.notes.length)
     ? loop.chords : varyChords(loop, strength, preservedLayers, stream("chords"), `${id}-chords`);
-  const bass = preservedLayers.bass || !loop.bass.length ? loop.bass
-    : varyBass(loop, chords, strength, stream("bass"));
-  const melody = preservedLayers.melody || !loop.melody.length ? loop.melody
-    : developMelody(loop, chords, bass, strength, stream("melody"), `${id}-melody`);
-  const drums = preservedLayers.drums || !loop.drums.length ? loop.drums
+  const bass = strength === "subtle" || preservedLayers.bass || !loop.bass.length ? loop.bass
+    : varyBass(loop, chords, strength, stream("bass"), identity.primaryMotif?.layer === "bass");
+  const keptAnchors = [
+    ...(preservedLayers.bass ? loop.bass : []),
+    ...(preservedLayers.drums && identity.primaryMotif?.layer === "drums"
+      ? loop.drums.filter((hit) => hit.instrument !== "hihat" && hit.velocity >= 0.65) : []),
+  ];
+  const melody = strength === "subtle" || preservedLayers.melody || !loop.melody.length ? loop.melody
+    : developMelody(loop, chords, bass, strength, stream("melody"), `${id}-melody`, keptAnchors);
+  const drums = strength === "subtle" || preservedLayers.drums || !loop.drums.length ? loop.drums
     : varyDrums(loop, strength, stream("drums"), `${id}-drums`);
-  const varied = developGroove({ ...loop, chords, bass, melody, drums }, {
-    mode: strength, keep: preservedLayers, seed: revisionSeed, source: loop,
+  const performed = developGroove({ ...loop, chords, bass, melody, drums }, {
+    mode: strength,
+    keep: strength === "subtle" ? { ...preservedLayers, chords: true } : preservedLayers,
+    seed: revisionSeed, source: loop,
   });
+  const varied = strength === "subtle" ? subtlePerformance(loop, performed, preservedLayers, stream) : performed;
   const changed = LAYERS.filter((layer) => !layersEqual(loop, varied, layer));
   if (!changed.length) return loop;
   const revisions = { ...(loop.generation?.layerRevisions ?? { chords: 0, melody: 0, bass: 0, drums: 0 }) };

@@ -1,6 +1,7 @@
 import { Note } from "tonal";
 import { applyGrooveToBeat } from "./groove";
 import { describeGroove, grooveTolerance, isPrimaryBeat, isQuarterBeat, nominalPosition, type GrooveIdentity } from "./grooveIdentity";
+import type { HookFocus } from "./hook";
 import { createRandomStream } from "./random";
 import type { ChordEvent, DrumEvent, GeneratedLoop, LayerToggles, Mood, MusicalEvent, TimedNote, VariationStrength } from "./types";
 
@@ -11,6 +12,7 @@ interface GrooveOptions {
   keep: LayerToggles;
   seed: number;
   source?: GeneratedLoop;
+  hookFocus?: HookFocus;
 }
 
 interface PocketProfile {
@@ -257,6 +259,8 @@ function performLine(
   const result: TimedNote[] = [];
   const interpretedBars = new Set<number>();
   const developing = context.options.mode !== "generate" && context.options.mode !== "reroll";
+  const hookFocus = context.options.hookFocus;
+  const meanVelocity = sorted.reduce((sum, note) => sum + note.velocity, 0) / Math.max(1, sorted.length);
   sorted.forEach((note, index) => {
     const bar = barOf(note);
     if (!hasProvenance(note) || (developing && layer === "melody" && bar % 2 === 0)) {
@@ -331,7 +335,12 @@ function performLine(
     const dynamic = layer === "bass"
       ? 0.64 + accent * 0.13 + (anchor ? 0.06 : 0) + (partner ? 0.075 : anticipation ? 0.035 : sustain ? 0.02 : 0)
       : 0.59 + accent * 0.12 + (anchor ? 0.075 : 0) + (collision ? -0.055 : 0);
-    result.push(withTiming(planned, time, duration, velocityTarget(note, dynamic, context)));
+    // Keep the characteristic accent of the planned gesture audible through
+    // the shared metrical and interlocking-layer performance profile.
+    const hookDynamic = !developing && hookFocus !== undefined
+      ? hookFocus === layer || hookFocus === "rhythm" ? clamp((note.velocity - meanVelocity) * 0.55, -0.07, 0.09) : -0.035
+      : 0;
+    result.push(withTiming(planned, time, duration, velocityTarget(note, dynamic + hookDynamic, context)));
   });
   return result;
 }
@@ -348,8 +357,9 @@ function accompanimentGrid(span: ChordEvent, melody: TimedNote[], bass: TimedNot
     const bassAttack = nearestEvent(bass, time, context.tolerance);
     if (melodyAttack && (isPrimaryBeat(nominalPosition(melodyAttack)) || melodyAttack.velocity > 0.77)) continue;
     const melodySustain = melody.some((note) => note.time < time && note.time + note.duration > time);
+    const bassFocus = context.options.hookFocus === "bass";
     const score = (isQuarterBeat(nominal) ? 0 : 1.2) + (!melodyAttack ? 1 : -2)
-      + (!melodySustain ? 0.55 : 0) + (bassAttack ? -0.3 : 0.3)
+      + (!melodySustain ? 0.55 : 0) + (bassAttack ? (bassFocus ? -1 : -0.3) : (bassFocus ? 0.7 : 0.3))
       - Math.abs(time - start - span.duration * 0.62) * 0.3;
     candidates.push({ nominal, score });
   }

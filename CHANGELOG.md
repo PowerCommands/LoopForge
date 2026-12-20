@@ -4,6 +4,14 @@ Development changes and their relevant verification are recorded here. See [proj
 
 ## Unreleased – LoopForge 2.0 development cycle
 
+### 2026-12-20 – Phase 06 (1.0.006)
+
+- Added seeded melodic, bass and rhythmic hook planning with recurring gestures, phrase endings, harmony-aware interval targeting, characteristic accents and space for supporting layers.
+- Extended derived musical identity with rhythmic relationships, articulation, silence, harmonic relationships, phrase recurrence and primary/supporting motif references. Generation, explicit rerolls and Keep & Vary develop using existing canonical events and shared groove intelligence.
+- Preserved nominal structure and pitch through Subtle, including repeated development of authored and legacy ideas. Moderate develops alternative endings and response attacks. Strong projects related melodic and bass material and responds to preserved anchors.
+- Updated generation and variation engines to 6.0.0 and the footer to `1.0.006` on the existing schema 2 document and dependency lockfile.
+- Passed 63 Node regression tests, local production build, all 14 live/WAV comparisons (804 matched attacks) and isolated production-browser workflow checks. See the [Phase 06 report](docs/phases/phase-06-motif-and-hook-engine.md) for before-and-after diagnostics, verification and listening scenarios.
+
 ### 2026-12-20 – Phase 05 (1.0.005)
 
 - Added derived groove identity and shared groove development for generation, layer rerolls and all Keep & Vary strengths. Selective bass/kick pairing, sustain, syncopated responses and rhythmic accompaniment develop within actual ensemble activity.

@@ -11,6 +11,7 @@ interface PitchContext {
   scaleNotes: readonly string[];
   settings: LoopSettings;
   previousPitch?: number;
+  motifTarget?: number;
   noteIndex: number;
   time: number;
   duration: number;
@@ -150,6 +151,9 @@ export function chooseMelodyPitch(input: MelodyPitchContext, random: RandomSourc
   // one high or low note for the remainder of the pattern.
   if (motion > 0 && target > upperTurn) target = 2 * upperTurn - target;
   if (motion < 0 && target < lowerTurn) target = 2 * lowerTurn - target;
+  // An actual earlier gesture gives a more specific target than the generic
+  // directional contour. Harmonic eligibility and resolution still apply.
+  if (input.motifTarget !== undefined) target = input.motifTarget;
 
   let candidates = anchors;
   if (previousWasTension && previousPitch !== undefined) {
@@ -187,7 +191,7 @@ export function chooseMelodyPitch(input: MelodyPitchContext, random: RandomSourc
     const leapCost = Math.max(0, leap - (expressiveLeap ? 7 : 5)) * 1.8;
     const centerDistance = Math.abs(pitch - center);
     const registerCost = centerDistance * 0.2 + Math.max(0, centerDistance - comfortableRange + 2) * 0.45;
-    const contourCost = Math.abs(pitch - target) * (isArpeggio ? 0.5 : 0.92);
+    const contourCost = Math.abs(pitch - target) * (input.motifTarget !== undefined ? 2.45 : isArpeggio ? 0.5 : 0.92);
     const arpCost = isArpeggio && pitch % 12 !== arpTone ? 4 : 0;
     const repetitionCost = motion !== 0 && previousPitch === pitch && settings.sequence.style !== "pulsing" ? 1.3 : 0;
     const resolutionCost = previousWasTension ? leap * 0.7 : 0;
@@ -264,7 +268,8 @@ export function chooseBassPitch(input: BassPitchContext, random: RandomSource): 
     const repetitionCost = !softMood && !pedal && !input.strongAccent && targetClass !== intentClass
       && pitch === previousPitch ? 1.4 : 0;
     const centerCost = Math.abs(pitch - register.center) * 0.14;
-    return move * 0.3 + Math.max(0, move - 7) * 0.9 + classCost + octaveCost + anchorCost
+    const motifCost = input.motifTarget === undefined ? 0 : Math.abs(pitch - input.motifTarget) * 1.8;
+    return move * 0.3 + Math.max(0, move - 7) * 0.9 + classCost + octaveCost + anchorCost + motifCost
       + repetitionCost + centerCost + bassVoicingCost(pitch, chord);
   }, random);
 }

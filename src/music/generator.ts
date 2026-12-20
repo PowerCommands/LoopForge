@@ -3,6 +3,8 @@ import { generateDrumPattern } from "../lib/generation/drumGenerator";
 import { applyGrooveToBeat, getRhythmicStepCount } from "./groove";
 import { developGroove } from "./groovePerformance";
 import { buildProgression, getHarmonicContext } from "./harmony";
+import { audibleHookFocus, createHookPlan, developHookPattern, hookAccentPosition, leaveHookSpace, recurrentHookPitch, recurringPrefixBeats, shapeHookContour, type HookFocus, type HookPlan } from "./hook";
+import { describeMusicalIdentity } from "./motif";
 import { chooseBassPitch, chooseMelodyPitch } from "./partHarmony";
 import { createGenerationSeed, createRandomStream, GENERATION_ENGINE_VERSION, type RandomSource } from "./random";
 import { createBaseSequencePattern, createPatternForBar, getPatternStepDuration, getSequenceWindows, type SequenceWindow } from "./sequence";
@@ -13,6 +15,7 @@ import type {
   LayerToggles,
   LoopSettings,
   Mood,
+  MusicalEvent,
   Section,
   SequenceEvolution,
   TimedNote,
@@ -201,6 +204,15 @@ export function generateLoop(settings: LoopSettings, seed = createGenerationSeed
   const context = getHarmonicContext(settings);
   const scaleNotes = context.scaleNotes;
   const progression = buildProgression(context, settings, createRandomStream(seed, "chords"), getEventPrefix(id, "chords", 0));
+  const hook = createHookPlan(settings, createRandomStream(seed, "hook:plan"));
+  const performanceFocus = audibleHookFocus(hook, settings.layers);
+  const bass = settings.layers.bass
+    ? buildPart("bass", progression, scaleNotes, settings, profile, sectionProfile, createRandomStream(seed, "bass"), getEventPrefix(id, "bass", 0), hook, [], performanceFocus)
+    : [];
+  const drums = settings.layers.drums
+    ? generateDrumPattern(settings, createRandomStream(seed, "drums"), getEventPrefix(id, "drums", 0))
+    : [];
+  const anchor = hook.focus === "bass" ? bass : hook.focus === "rhythm" ? drums.filter((hit) => hit.instrument !== "hihat") : [];
 
   const loop: GeneratedLoop = {
     schemaVersion: 2,
@@ -211,17 +223,14 @@ export function generateLoop(settings: LoopSettings, seed = createGenerationSeed
     generation,
     chords: settings.layers.chords ? progression : progression.map((chord) => ({ ...chord, notes: [] })),
     melody: settings.layers.melody
-      ? buildPart("melody", progression, scaleNotes, settings, profile, sectionProfile, createRandomStream(seed, "melody"), getEventPrefix(id, "melody", 0))
+      ? buildPart("melody", progression, scaleNotes, settings, profile, sectionProfile, createRandomStream(seed, "melody"), getEventPrefix(id, "melody", 0), hook, anchor, performanceFocus)
       : [],
-    bass: settings.layers.bass
-      ? buildPart("bass", progression, scaleNotes, settings, profile, sectionProfile, createRandomStream(seed, "bass"), getEventPrefix(id, "bass", 0))
-      : [],
-    drums: settings.layers.drums
-      ? generateDrumPattern(settings, createRandomStream(seed, "drums"), getEventPrefix(id, "drums", 0))
-      : [],
+    bass,
+    drums,
   };
   return developGroove(loop, {
     mode: "generate", seed: generation.seed,
+    hookFocus: performanceFocus,
     keep: { chords: false, melody: false, bass: false, drums: false },
   });
 }
@@ -246,8 +255,20 @@ export function rerollGeneratedLoopLayer(existingLoop: GeneratedLoop, _settings:
   const random = createRandomStream(generation.seed, layer, revision);
   const prefix = getEventPrefix(existingLoop.id, layer, revision);
   const result = { ...existingLoop, settings, generation };
+  const identity = describeMusicalIdentity(existingLoop);
+  const retainedLayer = [identity.primaryMotif, identity.supportingMotif].find((motif) => motif && motif.layer !== layer)?.layer;
+  const hook = createHookPlan(settings, createRandomStream(generation.seed, `hook:${layer}`, revision), retainedLayer);
+  const performanceFocus = audibleHookFocus(hook, {
+    ...settings.layers,
+    melody: layer === "melody" || existingLoop.melody.some((note) => note.velocity > 0),
+    bass: layer === "bass" || existingLoop.bass.some((note) => note.velocity > 0),
+  });
+  const anchor = retainedLayer === "chords" ? existingLoop.chords.flatMap((span) => span.notes)
+    : retainedLayer === "drums" ? existingLoop.drums.filter((hit) => hit.instrument !== "hihat")
+    : retainedLayer ? existingLoop[retainedLayer] : [];
   const perform = (candidate: GeneratedLoop) => developGroove(candidate, {
     mode: "reroll", source: existingLoop,
+    hookFocus: performanceFocus,
     seed: Math.floor(createRandomStream(generation.seed, `groove:${layer}`, revision)() * 0x100000000),
     keep: { chords: layer !== "chords", melody: layer !== "melody", bass: layer !== "bass", drums: layer !== "drums" },
   });
@@ -272,8 +293,8 @@ export function rerollGeneratedLoopLayer(existingLoop: GeneratedLoop, _settings:
     : buildProgression(context, settings, createRandomStream(generation.seed, "chords"), getEventPrefix(existingLoop.id, "chords", 0));
 
   return perform(layer === "melody"
-    ? { ...result, melody: buildPart("melody", progression, scaleNotes, settings, profile, sectionProfile, random, prefix) }
-    : { ...result, bass: buildPart("bass", progression, scaleNotes, settings, profile, sectionProfile, random, prefix) });
+    ? { ...result, melody: buildPart("melody", progression, scaleNotes, settings, profile, sectionProfile, random, prefix, hook, anchor, performanceFocus) }
+    : { ...result, bass: buildPart("bass", progression, scaleNotes, settings, profile, sectionProfile, random, prefix, hook, anchor, performanceFocus) });
 }
 
 function getSectionProfile(section: Section): SectionProfile {
@@ -371,11 +392,14 @@ function planPart(
   profile: MoodProfile,
   sectionProfile: SectionProfile,
   random: RandomSource,
+  hook: HookPlan,
+  anchor: readonly MusicalEvent[],
+  chordTimes: readonly number[],
 ): PlannedNote[] {
   const basePattern = createBaseSequencePattern(layer, settings.sequence, random);
   const totalBars = settings.length;
   const motifContour = layer === "melody"
-    ? createMelodyContour(Math.max(1, getBaseWindowCount(basePattern)), settings, profile, sectionProfile, random)
+    ? shapeHookContour(createMelodyContour(Math.max(1, getBaseWindowCount(basePattern)), settings, profile, sectionProfile, random), hook)
     : [];
   const densityMultiplier = layer === "melody" ? sectionProfile.melodyDensityMultiplier : sectionProfile.bassDensityMultiplier;
   const evolveWindows = layer === "melody" ? evolveMelodyWindows : evolveBassWindows;
@@ -383,8 +407,10 @@ function planPart(
 
   for (let barIndex = 0; barIndex < totalBars; barIndex += 1) {
     const context: EvolutionBarContext = { barIndex, totalBars, evolution: settings.sequence.evolution };
-    const pattern = createPatternForBar(basePattern, layer, settings.sequence, barIndex, totalBars, random);
-    const rhythmicWindows = reshapeWindowsByDensity(getSequenceWindows(pattern), densityMultiplier);
+    const response = createPatternForBar(basePattern, layer, settings.sequence, barIndex, totalBars, random);
+    const pattern = developHookPattern(basePattern, response, settings, barIndex);
+    const fullWindows = reshapeWindowsByDensity(getSequenceWindows(pattern), densityMultiplier);
+    const rhythmicWindows = leaveHookSpace(fullWindows, layer, hook, settings, barIndex, anchor, chordTimes);
     const windows = evolveWindows(renderSequenceWindows(rhythmicWindows, barIndex, layer, settings), settings, context, sectionProfile);
     const contour = layer === "melody"
       ? evolveMelodyContour(motifContour, windows.length, settings, context, sectionProfile, random)
@@ -407,11 +433,17 @@ function buildPart(
   sectionProfile: SectionProfile,
   random: RandomSource,
   eventPrefix: string,
+  hook: HookPlan,
+  anchor: readonly MusicalEvent[] = [],
+  performanceFocus: HookFocus = hook.focus,
 ): TimedNote[] {
-  const planned = planPart(layer, settings, profile, sectionProfile, random);
   const harmony = [...progression].sort((left, right) => left.time - right.time);
+  const planned = planPart(layer, settings, profile, sectionProfile, random, hook, anchor, harmony.map((chord) => chord.time));
   const harmonies = planned.map(({ window }) => getHarmonyAtTime(harmony, window.time));
   const notes: TimedNote[] = [];
+  const opening: TimedNote[] = [];
+  let barNotes: TimedNote[] = [];
+  const accentPosition = hookAccentPosition(planned.filter(({ context }) => context.barIndex === 0).map(({ window }) => window), hook);
   const durationMultiplier = layer === "melody" ? sectionProfile.melodyDurationMultiplier : sectionProfile.bassDurationMultiplier;
 
   planned.forEach(({ window, context, noteIndex, contourMotion }, index) => {
@@ -421,11 +453,23 @@ function buildPart(
     const followingChord = harmony.find((span) => span.time > window.time);
     const nextTime = planned[index + 1]?.window.time ?? planned[0].window.time + settings.length * 4;
     const beatInBar = window.nominalTime - context.barIndex * 4;
+    if (noteIndex === 0) barNotes = [];
+    const previousPitch = notes[index - 1]?.pitch;
+    const repeatGesture = context.barIndex > 0 && beatInBar < recurringPrefixBeats(settings, context.barIndex) - 1e-8;
+    const motifTarget = repeatGesture
+      ? recurrentHookPitch(opening, barNotes, beatInBar, chord, harmonies[0], previousPitch)
+      : layer === "bass" && hook.focus === "bass" && context.barIndex === 0
+        ? chord.bassNote + hook.bassFigure[noteIndex % hook.bassFigure.length]
+        : undefined;
+    const leading = performanceFocus === layer || performanceFocus === "rhythm";
+    const sharedAttack = !leading && noteIndex > 0 && anchor.some((event) => event.velocity > 0
+      && (Math.abs((event.nominalTime ?? event.time) - window.nominalTime) < 0.08 || Math.abs(event.time - window.time) < 0.08));
+    const gateMultiplier = durationMultiplier * (sharedAttack ? 0.78 : 1);
     const pitchContext = {
       chord, previousChord, nextChord, followingChord, scaleNotes, settings,
-      previousPitch: notes[index - 1]?.pitch,
+      previousPitch, motifTarget,
       noteIndex, time: window.time,
-      duration: Math.min(window.duration * durationMultiplier, window.endTime - window.time),
+      duration: Math.min(window.duration * gateMultiplier, window.endTime - window.time),
       nextTime,
       strongAccent: isStrongAccent(beatInBar),
       firstInHarmony: previousChord !== chord || noteIndex === 0,
@@ -434,12 +478,14 @@ function buildPart(
     const pitch = layer === "melody"
       ? chooseMelodyPitch({ ...pitchContext, contourMotion, repeatPitchChance: sectionProfile.repeatPitchChance }, random)
       : chooseBassPitch({ ...pitchContext, passingChanceMultiplier: sectionProfile.bassPassingChanceMultiplier }, random);
-    const velocity = layer === "melody"
+    const baseVelocity = layer === "melody"
       ? chooseMelodyVelocity(beatInBar, noteIndex, settings, profile, context, sectionProfile)
       : chooseBassVelocity(beatInBar, noteIndex, profile, settings, context, sectionProfile);
+    const accent = accentPosition !== undefined && Math.abs(beatInBar - accentPosition) < 1e-8;
+    const velocity = clampVelocity(baseVelocity + (leading && accent ? 0.13 : leading ? -0.02 : sharedAttack ? -0.075 : -0.045));
     const note = createPerformedNote(
       `${eventPrefix}-${context.barIndex}-${noteIndex}`, pitch,
-      window, durationMultiplier, velocity, settings.sequence.style,
+      window, gateMultiplier, velocity, settings.sequence.style,
     );
     // A held trigger may straddle a bridge anticipation. Keep common tones
     // and intended pedals sounding, but release incompatible old harmony.
@@ -450,6 +496,8 @@ function buildPart(
     );
     if (incompatibleChange) note.duration = incompatibleChange.time - note.time;
     notes.push(note);
+    barNotes.push(note);
+    if (context.barIndex === 0) opening.push(note);
   });
 
   return notes;

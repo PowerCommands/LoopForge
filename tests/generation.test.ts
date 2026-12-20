@@ -70,28 +70,31 @@ test("seeded generation reproduces the same idea and independent underlying musi
   assert.equal(performedNotes(drumsOnly).length, 0);
 });
 
-test("seed 41 reproduces the engine 5 G-major swing performance fixture", () => {
+test("seed 41 reproduces the engine 6 G-major swing hook and performance fixture", () => {
   const loop = generateLoop({
     ...DEFAULT_SETTINGS, key: "G", scale: "Major", length: 2, mood: "Calm", section: "verse",
     sequence: { ...DEFAULT_SETTINGS.sequence, patternLength: 8, density: "low", style: "legato", groove: "swing" },
   }, 41);
   assert.equal(loop.chords[0].root, "G");
   assert.equal(loop.chords[0].quality, "major");
-  assert.equal(loop.generation?.engineVersion, "5.0.0");
+  assert.equal(loop.generation?.engineVersion, "6.0.0");
   assert.equal(loop.chords[1].symbol, "Eb/G");
   assert.equal(loop.chords[0].bassNote, 43);
   assert.deepEqual(loop.chords[0].notes.filter((note) => note.time === loop.chords[0].time).map((note) => note.pitch), [55, 59, 62]);
-  assert.deepEqual(loop.melody.slice(0, 4).map((note) => note.pitch), [74, 79, 79, 78]);
+  assert.deepEqual(loop.melody.slice(0, 4).map((note) => note.pitch), [74, 79, 79, 74]);
   assert.deepEqual(loop.bass.slice(0, 4).map((note) => note.pitch), [43, 43, 43, 43]);
   closeTo(loop.melody[0].nominalTime!, 0);
   closeTo(loop.melody[0].time, 0.029439120578385578);
   closeTo(loop.melody[0].duration, 0.6038942127549477);
-  closeTo(loop.melody[0].velocity, 0.7436892858487554);
+  closeTo(loop.melody[0].velocity, 0.7572692858487553);
   closeTo(loop.melody[3].nominalTime!, 2.5);
   closeTo(loop.melody[3].grooveOffset!, 1 / 6);
   closeTo(loop.melody[3].time, 2.6960126345638806);
   closeTo(loop.melody[3].duration, 0.9206540321027856);
-  closeTo(loop.melody[3].velocity, 0.5949292858487554);
+  closeTo(loop.melody[3].velocity, 0.6458092858487554);
+  assert.deepEqual(loop.melody.filter((note) => note.nominalTime! >= 4).map((note) => note.nominalTime! - 4),
+    loop.melody.filter((note) => note.nominalTime! < 4).map((note) => note.nominalTime));
+  assert.deepEqual(loop.bass.map((note) => note.nominalTime), [0, 2, 4, 6]);
   assert.equal(loop.drums[2].instrument, "hihat");
   closeTo(loop.drums[2].nominalTime!, 0.5);
   closeTo(loop.drums[2].time, 0.6759391205783856);

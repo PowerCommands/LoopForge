@@ -1,18 +1,43 @@
 import { Note } from "tonal";
 import { applyGrooveToBeat, getRhythmicStepCount } from "./groove";
+import { describeGroove, nominalPosition, type GrooveIdentity } from "./grooveIdentity";
 import { getChordScaleNotes, getHarmonicContext } from "./harmony";
 import type { RandomSource } from "./random";
-import type { ChordEvent, GeneratedLoop, TimedNote, VariationStrength } from "./types";
+import type { ChordEvent, GeneratedLoop, LayerName, MusicalEvent, TimedNote, VariationStrength } from "./types";
 
-interface PhraseIdentity {
+export interface PhraseIdentity {
   bar: number;
   onsets: number[];
   performedOnsets: number[];
+  rhythmicIntervals: number[];
   intervals: number[];
   contour: number[];
   gates: number[];
   accents: number[];
+  relativeAccents: number[];
+  articulation: string[];
+  rests: number[];
+  syncopation: number;
+  rootIntervals: (number | null)[];
+  tensions: boolean[];
+  resolutions: boolean[];
   register: [number, number] | null;
+}
+
+export interface PhraseRelationship {
+  layer: Exclude<LayerName, "drums">;
+  fromBar: number;
+  toBar: number;
+  rhythm: number;
+  intervals: number;
+  contour: number;
+  accents: number;
+}
+
+export interface MotifReference {
+  layer: LayerName;
+  bar: number;
+  score: number;
 }
 
 /** A transient description of the canonical idea, derived whenever it is needed. */
@@ -22,7 +47,12 @@ export interface MusicalIdentity {
   harmony: { rootInterval: number; quality: string; intervals: number[]; harmonicFunction?: string; bassInterval: number; time: number; duration: number }[];
   melody: PhraseIdentity[];
   bass: PhraseIdentity[];
+  chords: PhraseIdentity[];
   drums: { instrument: string; time: number; nominalTime: number; accent: number }[];
+  groove: GrooveIdentity;
+  phraseRelationships: PhraseRelationship[];
+  primaryMotif: MotifReference | null;
+  supportingMotif: MotifReference | null;
 }
 
 function sortedNotes(notes: TimedNote[]): TimedNote[] {
@@ -33,19 +63,120 @@ function inBar(notes: TimedNote[], bar: number): TimedNote[] {
   return notes.filter((note) => note.time >= bar * 4 && note.time < (bar + 1) * 4);
 }
 
-function describePhrase(notes: TimedNote[], bar: number): PhraseIdentity {
-  const phrase = inBar(notes, bar);
+function describePhrase(notes: TimedNote[], bar: number, harmony: ChordEvent[]): PhraseIdentity {
+  const phrase = notes.filter((note) => note.velocity > 0 && nominalPosition(note) >= bar * 4
+    && nominalPosition(note) < (bar + 1) * 4)
+    .sort((a, b) => nominalPosition(a) - nominalPosition(b) || a.pitch - b.pitch);
+  const onsets = phrase.map((note) => nominalPosition(note) - bar * 4);
   const intervals = phrase.slice(1).map((note, index) => note.pitch - phrase[index].pitch);
+  const peak = Math.max(0, ...phrase.map((note) => note.velocity));
+  const accents = phrase.map((note) => note.velocity);
+  const harmonies = phrase.map((note) => chordAt(harmony, note.time));
+  const tensions = phrase.map((note, index) => Boolean(harmonies[index]
+    && !performedTones(harmonies[index]!, note, []).has(note.pitch % 12)));
+  let release = Math.max(bar * 4, ...notes.filter((note) => note.velocity > 0 && note.time < bar * 4)
+    .map((note) => note.time + note.duration));
+  const rests = phrase.map((note) => {
+    const gap = Math.max(0, note.time - release);
+    release = Math.max(release, note.time + note.duration);
+    return gap;
+  });
+  rests.push(Math.max(0, (bar + 1) * 4 - release));
   return {
     bar,
-    onsets: phrase.map((note) => (note.nominalTime ?? note.time) - bar * 4),
+    onsets,
     performedOnsets: phrase.map((note) => note.time - bar * 4),
+    rhythmicIntervals: onsets.slice(1).map((time, index) => time - onsets[index]),
     intervals,
     contour: intervals.map(Math.sign),
     gates: phrase.map((note) => note.duration),
-    accents: phrase.map((note) => note.velocity),
+    accents,
+    relativeAccents: accents.map((accent) => accent / peak),
+    articulation: phrase.map((note) => note.articulation ?? "unspecified"),
+    rests,
+    syncopation: onsets.length ? onsets.filter((time) => Math.abs(time - Math.round(time)) > 1e-6).length / onsets.length : 0,
+    rootIntervals: phrase.map((note, index) => harmonies[index] ? (note.pitch - Note.chroma(harmonies[index]!.root) + 12) % 12 : null),
+    tensions,
+    resolutions: tensions.map((tension, index) => tension && index + 1 < phrase.length && !tensions[index + 1]
+      && Math.abs(phrase[index + 1].pitch - phrase[index].pitch) <= 2),
     register: phrase.length ? [Math.min(...phrase.map((note) => note.pitch)), Math.max(...phrase.map((note) => note.pitch))] : null,
   };
+}
+
+function seriesSimilarity(left: number[], right: number[], tolerance: number): number {
+  const length = Math.max(left.length, right.length);
+  if (!length) return 1;
+  return left.filter((value, index) => Math.abs(value - right[index]) <= tolerance).length / length;
+}
+
+function normalizedRhythm(phrase: PhraseIdentity): number[] {
+  const span = phrase.onsets[phrase.onsets.length - 1] - phrase.onsets[0];
+  return phrase.onsets.map((time) => span ? (time - phrase.onsets[0]) / span : 0);
+}
+
+function comparePhrases(layer: PhraseRelationship["layer"], from: PhraseIdentity, to: PhraseIdentity): PhraseRelationship {
+  return {
+    layer,
+    fromBar: from.bar,
+    toBar: to.bar,
+    rhythm: seriesSimilarity(normalizedRhythm(from), normalizedRhythm(to), 1 / 12),
+    intervals: seriesSimilarity(from.intervals, to.intervals, 2),
+    contour: seriesSimilarity(from.contour, to.contour, 0),
+    accents: seriesSimilarity(from.relativeAccents, to.relativeAccents, 0.1),
+  };
+}
+
+function rhythmicSignature(phrase: GrooveIdentity["bars"][number]): string[] {
+  return [
+    ...phrase.kickMotif.map((time) => `kick:${Math.round(time * 96)}`),
+    ...phrase.snareMotif.map((time) => `snare:${Math.round(time * 96)}`),
+  ];
+}
+
+function rhythmicSimilarity(left: string[], right: string[]): number {
+  return left.length || right.length
+    ? new Set(left.filter((event) => right.includes(event))).size / new Set([...left, ...right]).size
+    : 1;
+}
+
+function rankMotifs(
+  loop: GeneratedLoop, phrases: Record<PhraseRelationship["layer"], PhraseIdentity[]>,
+  relationships: PhraseRelationship[], groove: GrooveIdentity,
+): MotifReference[] {
+  const references: MotifReference[] = [];
+  for (const layer of ["melody", "bass", "chords"] as const) {
+    const active = phrases[layer].filter((phrase) => phrase.onsets.length > 0);
+    const candidates = active.map((phrase) => {
+      const related = relationships.filter((item) => item.layer === layer && (item.fromBar === phrase.bar || item.toBar === phrase.bar));
+      const recurrence = related.length ? Math.max(...related.map((item) => item.rhythm * 0.5 + item.contour * 0.3 + item.intervals * 0.2)) : 0;
+      const count = phrase.onsets.length;
+      const concise = count >= 2 && count <= 6 ? 0.16 : count === 1 ? 0.04 : 0.08;
+      const pitchMotion = phrase.intervals.some((interval) => interval !== 0) ? 0.12 : 0.03;
+      const context = (layer === "bass" && loop.settings.mood === "Dark" ? 0.12 : 0)
+        + (layer === "melody" && (loop.settings.mood === "Bright" || loop.settings.mood === "Calm") ? 0.1 : 0)
+        + (layer === "chords" ? -0.22 : 0);
+      return { layer, bar: phrase.bar, score: recurrence * 0.6 + concise + pitchMotion + phrase.syncopation * 0.2 + context };
+    });
+    const strongest = candidates.sort((a, b) => b.score - a.score || a.bar - b.bar)[0];
+    if (strongest) references.push(strongest);
+  }
+  const drumCandidates = groove.bars.map((bar) => {
+    const signature = rhythmicSignature(bar);
+    if (!signature.length) return null;
+    const related = groove.bars.filter((other) => other.bar !== bar.bar && rhythmicSignature(other).length);
+    const recurrence = related.length ? Math.max(...related.map((other) => rhythmicSimilarity(signature, rhythmicSignature(other)))) : 0;
+    const syncopated = [...bar.kickMotif, ...bar.snareMotif].filter((time) => Math.abs(time - Math.round(time)) > 1e-6).length;
+    return { layer: "drums" as const, bar: bar.bar,
+      score: recurrence * 0.6 + Math.min(syncopated, 3) * 0.1 + (loop.settings.mood === "Intense" ? 0.14 : 0.01) };
+  }).filter((candidate): candidate is MotifReference & { layer: "drums" } => candidate !== null);
+  const drumMotif = drumCandidates.sort((a, b) => b.score - a.score || a.bar - b.bar)[0];
+  if (drumMotif) references.push(drumMotif);
+  // A hat-only idea still has an identity, even when it lacks kick/snare gestures.
+  if (!drumMotif) {
+    const firstHit = loop.drums.filter((event) => event.velocity > 0).sort((a, b) => nominalPosition(a) - nominalPosition(b))[0];
+    if (firstHit) references.push({ layer: "drums", bar: Math.floor(nominalPosition(firstHit) / 4), score: 0 });
+  }
+  return references.sort((a, b) => b.score - a.score || a.bar - b.bar);
 }
 
 // Stable across property order and serialization, including manual edits to
@@ -64,8 +195,20 @@ function digest(value: unknown): string {
 export function describeMusicalIdentity(loop: GeneratedLoop): MusicalIdentity {
   const melodyNotes = sortedNotes(loop.melody);
   const bassNotes = sortedNotes(loop.bass);
-  const melody = Array.from({ length: loop.settings.length }, (_, bar) => describePhrase(melodyNotes, bar));
-  const bass = Array.from({ length: loop.settings.length }, (_, bar) => describePhrase(bassNotes, bar));
+  const orderedHarmony = [...loop.chords].sort((a, b) => a.time - b.time);
+  const chordAttacks = new Map<number, TimedNote>();
+  for (const note of loop.chords.flatMap((span) => span.notes)) {
+    const onset = nominalPosition(note);
+    if (note.velocity > 0 && (!chordAttacks.has(onset) || note.pitch > chordAttacks.get(onset)!.pitch)) chordAttacks.set(onset, note);
+  }
+  const phrases = {
+    melody: Array.from({ length: loop.settings.length }, (_, bar) => describePhrase(melodyNotes, bar, orderedHarmony)),
+    bass: Array.from({ length: loop.settings.length }, (_, bar) => describePhrase(bassNotes, bar, orderedHarmony)),
+    chords: Array.from({ length: loop.settings.length }, (_, bar) => describePhrase([...chordAttacks.values()], bar, orderedHarmony)),
+  };
+  const phraseRelationships = (["melody", "bass", "chords"] as const).flatMap((layer) =>
+    phrases[layer].flatMap((from, index) => phrases[layer].slice(index + 1)
+      .filter((to) => from.onsets.length && to.onsets.length).map((to) => comparePhrases(layer, from, to))));
   const tonic = Note.chroma(loop.settings.key);
   const harmony = loop.chords.map((span) => ({
     rootInterval: (Note.chroma(span.root) - tonic + 12) % 12,
@@ -77,13 +220,22 @@ export function describeMusicalIdentity(loop: GeneratedLoop): MusicalIdentity {
     duration: span.duration,
   }));
   const drums = loop.drums.map((hit) => ({ instrument: hit.instrument, time: hit.time, nominalTime: hit.nominalTime ?? hit.time, accent: hit.velocity }));
-  const hook = melody.find((phrase) => phrase.onsets.length) ?? bass.find((phrase) => phrase.onsets.length);
-  // The hook signature describes relative pitch and timing. Transposition and
-  // performance changes leave it recognizable independently of absolute pitch.
+  const groove = describeGroove(loop);
+  const [primaryMotif = null, supportingMotif = null] = rankMotifs(loop, phrases, phraseRelationships, groove);
+  const hook = primaryMotif && primaryMotif.layer !== "drums" ? phrases[primaryMotif.layer][primaryMotif.bar] : null;
+  // Structural identity uses nominal timing and relative pitch. Absolute
+  // register and expressive performance can change independently.
   const signature = hook
-    ? { intervals: hook.intervals, rhythm: hook.onsets.map((time) => Math.round((time - hook.onsets[0]) * 96)) }
-    : { harmony, drums: drums.map(({ instrument, nominalTime }) => ({ instrument, nominalTime })) };
-  return { fingerprint: `music-${digest(loop)}`, motifId: `motif-${digest(signature)}`, harmony, melody, bass, drums };
+    ? { layer: primaryMotif!.layer, intervals: hook.intervals, rhythm: hook.onsets.map((time) => Math.round(time * 96)) }
+    : primaryMotif
+      ? drums.filter(({ nominalTime, accent }) => accent > 0 && Math.floor(nominalTime / 4) === primaryMotif.bar)
+        .map(({ instrument, nominalTime }) => ({ instrument, time: Math.round((nominalTime - primaryMotif.bar * 4) * 96) }))
+        .sort((a, b) => a.time - b.time || a.instrument.localeCompare(b.instrument))
+      : { harmony };
+  return {
+    fingerprint: `music-${digest(loop)}`, motifId: `motif-${digest(signature)}`,
+    harmony, ...phrases, drums, groove, phraseRelationships, primaryMotif, supportingMotif,
+  };
 }
 
 function chordAt(chords: ChordEvent[], time: number): ChordEvent | undefined {
@@ -131,9 +283,13 @@ function articulate(note: TimedNote, strength: VariationStrength, random: Random
   return { ...note, velocity, duration };
 }
 
+function anchorAccentAt(anchors: MusicalEvent[], time: number, radius: number): number {
+  return Math.max(0, ...anchors.filter((note) => Math.abs(note.time - time) <= radius).map((note) => note.velocity));
+}
+
 /** Repeat the call's relative pitch and rhythm as an answering phrase. */
 function developResponse(
-  call: TimedNote[], bar: number, loop: GeneratedLoop, random: RandomSource, prefix: string,
+  call: TimedNote[], bar: number, loop: GeneratedLoop, random: RandomSource, prefix: string, keptAnchors: MusicalEvent[],
 ): TimedNote[] {
   const nominal = call.map((note) => note.nominalTime ?? note.time);
   const onsets = nominal.every((time, index) => time >= (bar - 1) * 4 && time < bar * 4
@@ -141,12 +297,25 @@ function developResponse(
   const origin = onsets[0];
   const span = Math.max(...call.map((note, index) => onsets[index] - origin + note.duration));
   const ratio = Math.min(random() < 0.5 ? 0.75 : 1.25, 3.9 / span);
-  const delay = ratio < 1 ? Math.min(0.5, (4 - span * ratio) / 2) : 0;
+  const defaultDelay = ratio < 1 ? Math.min(0.5, (4 - span * ratio) / 2) : 0;
   const direction = random() < 0.5 ? -1 : 1;
   const transposition = direction * (random() < 0.5 ? 3 : 5);
   const start = bar * 4;
   const end = start + 4;
   const mapTime = (beat: number) => applyGrooveToBeat(beat, loop.settings.sequence.groove);
+  const room = 4 - span * ratio;
+  const radius = Math.min(0.15, 2 / getRhythmicStepCount(loop.settings.sequence));
+  // Place the complete response in a gap in the kept hook's accented
+  // attacks, preserving the interval and scaled rhythm of the call.
+  const delay = keptAnchors.length && room >= 0.125
+    ? [defaultDelay, 0, 0.125, 0.25, 0.5, 0.75].filter((value) => value <= room)
+      .map((value) => ({
+        value,
+        score: onsets.reduce((cost, time, index) => cost
+          + anchorAccentAt(keptAnchors, mapTime(start + value + (time - origin) * ratio), radius) * call[index].velocity, 0)
+          + Math.abs(defaultDelay - value) * 0.15,
+      })).sort((a, b) => a.score - b.score)[0].value
+    : defaultDelay;
   const planned = call.map((note, index) => {
     const nominalTime = start + delay + (onsets[index] - origin) * ratio;
     const time = mapTime(nominalTime);
@@ -161,13 +330,20 @@ function developResponse(
       duration: note.duration * ratio,
     };
   });
-  return planned.map((note, index) => articulate(note, "strong", random, planned[index + 1]?.time ?? end));
+  // Around a kept hook, a single crowded interior attack can be omitted
+  // while retaining the opening/ending and the characteristic call fragment.
+  const omission = planned.length > 3 && keptAnchors.length
+    ? planned.slice(1, -1).filter((note) => anchorAccentAt(keptAnchors, note.time, radius) >= 0.72)
+      .sort((a, b) => a.velocity - b.velocity)[0]
+    : undefined;
+  const answer = planned.filter((note) => note !== omission);
+  return answer.map((note, index) => articulate(note, "strong", random, answer[index + 1]?.time ?? end));
 }
 
 // Move one weak answer attack by half a subdivision when the original rests
 // allow it. Restrict movement to the existing nominal grid, so applying this
 // transformation repeatedly cannot progressively displace the same attack.
-function displaceResponse(phrase: TimedNote[], loop: GeneratedLoop, random: RandomSource): TimedNote[] {
+function displaceResponse(phrase: TimedNote[], loop: GeneratedLoop, random: RandomSource, keptAnchors: MusicalEvent[]): TimedNote[] {
   const step = 4 / getRhythmicStepCount(loop.settings.sequence);
   const candidates = phrase.slice(1, -1).flatMap((note, index) => {
     const nominalTime = note.nominalTime ?? note.time;
@@ -182,7 +358,10 @@ function displaceResponse(phrase: TimedNote[], loop: GeneratedLoop, random: Rand
     });
   });
   if (!candidates.length) return phrase;
-  const changed = candidates[Math.floor(random() * candidates.length)];
+  const changed = keptAnchors.length ? candidates.map((note) => ({
+    note,
+    cost: anchorAccentAt(keptAnchors, note.time, Math.min(0.15, step / 2)) + random() * 0.2,
+  })).sort((a, b) => a.cost - b.cost)[0].note : candidates[Math.floor(random() * candidates.length)];
   return phrase.map((note) => note.id === changed.id ? changed : note);
 }
 
@@ -262,6 +441,7 @@ function harmonizeMelody(
 /** Develop the accepted motif using performance accents, phrase endings, or call and response. */
 export function developMelody(
   loop: GeneratedLoop, chords: ChordEvent[], bass: TimedNote[], strength: VariationStrength, random: RandomSource, prefix: string,
+  keptAnchors: MusicalEvent[] = [],
 ): TimedNote[] {
   const source = sortedNotes(loop.melody);
   if (!source.length) return loop.melody;
@@ -285,10 +465,11 @@ export function developMelody(
     // density and prevents successive compressions or transpositions accumulating.
     if (strength === "strong" && response && call.length >= 2 && harmony.length
       && call[call.length - 1].time + call[call.length - 1].duration <= bar * 4 + 1e-8) {
-      planned.push(...developResponse(call, bar, loop, random, prefix));
+      planned.push(...developResponse(call, bar, loop, random, prefix, keptAnchors));
       continue;
     }
-    if (strength === "moderate" && response && phrase.length > 2 && harmony.length) phrase = displaceResponse(phrase, loop, random);
+    if (strength === "moderate" && response && phrase.length > 2 && harmony.length)
+      phrase = displaceResponse(phrase, loop, random, keptAnchors);
     const ending = response && strength !== "subtle" && phrase.length >= 2 && harmony.length;
     phrase.forEach((note, index) => {
       const last = index === phrase.length - 1;

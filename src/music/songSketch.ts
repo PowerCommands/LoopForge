@@ -1,5 +1,6 @@
 ﻿import { Chord, Note } from "tonal";
 import { cloneGeneratedLoop, getLoopSeconds } from "./arrangement";
+import { EXPERIMENTAL_ENGINE_VERSION, withComposition } from "./experimental";
 import { applyGrooveToBeat } from "./groove";
 import { describeGroove, nominalPosition } from "./grooveIdentity";
 import { buildProgression, getHarmonicContext } from "./harmony";
@@ -7,7 +8,7 @@ import { describeMusicalIdentity, type MotifReference } from "./motif";
 import { createRandomStream, type RandomSource } from "./random";
 import { varyLoop } from "./variation";
 import type {
-  ChordEvent, GeneratedLoop, LayerName, LayerToggles, MusicalEvent, SavedLoop, Section,
+  ChordEvent, CompositionMode, GeneratedLoop, LayerName, LayerToggles, MusicalEvent, SavedLoop, Section,
   SongSectionRole, SongStructure, TimedNote, VariationStrength,
 } from "./types";
 
@@ -228,14 +229,32 @@ function thinDrums(loop: GeneratedLoop, activity: number, referenceBar: number, 
   }).flat();
 }
 
+// Trade one- or two-bar phrases between the two strongest voices. Anchor the
+// call to the actual reference bar, wherever it falls in the source. Never
+// cut a voice to make room for a reply that isn't there.
+function tradingRests(loop: GeneratedLoop, primary: MotifReference, supporting: MotifReference, seed: number) {
+  const slow = loop.settings.mood === "Calm" || loop.settings.mood === "Sparse";
+  const width = loop.settings.length === 4 && createRandomStream(seed, "song:trading")() < (slow ? 0.8 : 0.3) ? 2 : 1;
+  const isCall = (bar: number) => Math.floor(bar / width) % 2 === Math.floor(primary.bar / width) % 2;
+  const soundingBars = (layer: LayerName) => new Set(layerEvents(loop, layer).filter((event) => event.velocity > 0).map(barOf));
+  const calls = soundingBars(primary.layer);
+  const replies = soundingBars(supporting.layer);
+  const hasReply = [...replies].some((bar) => !isCall(bar));
+  return (layer: LayerName, bar: number) => hasReply && (isCall(bar)
+    ? layer === supporting.layer && calls.has(bar)
+    : layer === primary.layer && replies.has(bar));
+}
+
 function shapeRole(loop: GeneratedLoop, role: SongSectionRole, primary: MotifReference | null, supporting: MotifReference | null,
-  seed: number, repeat: boolean): GeneratedLoop {
+  seed: number, repeat: boolean, keep: LayerToggles, contrast: boolean): GeneratedLoop {
   const profile = ENERGY_PROFILES[role];
   const soft = loop.settings.mood === "Calm" || loop.settings.mood === "Sparse";
   // Gentle source ideas retain a gentler accent range even at their peak.
   const emphasis = profile.emphasis > 1 && soft ? 1 : profile.emphasis;
   const active = LAYERS.filter((layer) => layerEvents(loop, layer).some((event) => event.velocity > 0));
+  const rest = contrast && primary && supporting ? tradingRests(loop, primary, supporting, seed) : null;
   const omitFor = (layer: LayerName) => (bar: number) => {
+    if (rest?.(layer, bar)) return true;
     if (repeat) return false;
     const reduced = role === "breakdown" || role === "intro";
     // A one-part idea can still have a smaller musical statement. Keep its
@@ -248,18 +267,23 @@ function shapeRole(loop: GeneratedLoop, role: SongSectionRole, primary: MotifRef
     return false;
   };
   const statement = role === "verse" || role === "chorus" || role === "reprise" || role === "main-theme";
-  const activityFor = (layer: LayerName) => repeat || (statement && layer === primary?.layer) ? 1 : layer === primary?.layer
-    ? Math.max(role === "bridge" || role === "breakdown" ? 0.55 : 0.7, profile.activity[layer]) : profile.activity[layer];
+  const activityFor = (layer: LayerName) => {
+    if (contrast && active.length === 1) return 0.45;
+    if (repeat || (statement && layer === primary?.layer)) return 1;
+    if (layer !== primary?.layer) return profile.activity[layer];
+    return Math.max(role === "bridge" || role === "breakdown" ? 0.55 : 0.7, profile.activity[layer]);
+  };
   const stream = (layer: LayerName) => createRandomStream(seed, `song:energy:${layer}`);
   const shaped: GeneratedLoop = {
-    ...loop, chords: thinChords(loop, activityFor("chords"), sourceBar("chords", primary), omitFor("chords"), emphasis, stream("chords")),
-    melody: thinLine(loop, "melody", activityFor("melody"), sourceBar("melody", primary), omitFor("melody"), emphasis, stream("melody")),
-    bass: thinLine(loop, "bass", activityFor("bass"), sourceBar("bass", primary), omitFor("bass"), emphasis, stream("bass")),
-    drums: thinDrums(loop, activityFor("drums"), sourceBar("drums", primary), omitFor("drums"), emphasis, stream("drums")),
+    ...loop,
+    chords: keep.chords ? loop.chords : thinChords(loop, activityFor("chords"), sourceBar("chords", primary), omitFor("chords"), emphasis, stream("chords")),
+    melody: keep.melody ? loop.melody : thinLine(loop, "melody", activityFor("melody"), sourceBar("melody", primary), omitFor("melody"), emphasis, stream("melody")),
+    bass: keep.bass ? loop.bass : thinLine(loop, "bass", activityFor("bass"), sourceBar("bass", primary), omitFor("bass"), emphasis, stream("bass")),
+    drums: keep.drums ? loop.drums : thinDrums(loop, activityFor("drums"), sourceBar("drums", primary), omitFor("drums"), emphasis, stream("drums")),
   };
   // A contrasting answer can change register while retaining the actual pitch
   // classes, relative intervals and performed rhythm of the defining gesture.
-  if (!repeat && (role === "bridge" || role === "development") && primary?.layer === "melody") {
+  if (!keep.melody && !repeat && (role === "bridge" || role === "development") && primary?.layer === "melody") {
     const answerBar = (primary.bar + 1) % loop.settings.length;
     const answer = shaped.melody.filter((note) => barOf(note) === answerBar);
     const accompaniment = [...shaped.chords.flatMap((span) => span.notes), ...shaped.bass]
@@ -422,13 +446,23 @@ function sectionName(role: SongSectionRole, occurrence: number, total: number): 
   return SONG_SECTION_LABELS[role] + (occurrence > 1 ? ` ${occurrence}` : "");
 }
 
-export function createSongSketch(source: GeneratedLoop, structure: SongStructure, seed: number): SavedLoop[] {
+export function createSongSketch(source: GeneratedLoop, structure: SongStructure, seed: number,
+  composition: CompositionMode = source.settings.composition ?? "standard", preservedLayers: LayerToggles = NO_KEEP): SavedLoop[] {
   const identity = describeMusicalIdentity(source);
+  const experimental = composition === "experimental";
+  const engineVersion = experimental ? EXPERIMENTAL_ENGINE_VERSION : SONG_SKETCH_ENGINE_VERSION;
+  const locked = experimental ? preservedLayers : NO_KEEP;
   const roles = [...STRUCTURES[structure]];
   const sourceRole = firstSourceRole(structure, source.settings.section);
   if (structure === "minimal" && sourceRole === "bridge") roles.splice(roles.length - 2, 0, "bridge");
   const sourceIndex = roles.indexOf(sourceRole);
-  const sketchId = `song-${seededSection(seed, identity.fingerprint + structure).toString(36)}-${(seed >>> 0).toString(36)}`;
+  // Give one contrasting passage to the exchange, leaving the statement and
+  // return recognizable. Use another role when the source owns that passage.
+  const exchangeIndex = structure === "minimal" ? roles.lastIndexOf("verse")
+    : structure === "progressive" ? roles.indexOf(sourceRole === "development" ? "breakdown" : "development")
+    : roles.indexOf(sourceRole === "bridge" ? "pre-chorus" : "bridge");
+  const options = experimental ? `:experimental:${LAYERS.filter((layer) => locked[layer]).join(",")}` : "";
+  const sketchId = `song-${seededSection(seed, identity.fingerprint + structure + options).toString(36)}-${(seed >>> 0).toString(36)}`;
   const sections: SavedLoop[] = [];
   roles.forEach((role, index) => {
     const occurrence = sections.filter((section) => section.songSection!.role === role).length + 1;
@@ -441,23 +475,31 @@ export function createSongSketch(source: GeneratedLoop, structure: SongStructure
       const prior = sections.find((section) => section.songSection!.role === role);
       const theme = role === "reprise" ? sections.find((section) => section.songSection!.role === "main-theme") : undefined;
       const base = prior?.loop ?? theme?.loop ?? source;
-      const keep = { ...NO_KEEP };
+      const keep = { ...locked };
       if (identity.primaryMotif) keep[identity.primaryMotif.layer] = true;
       const final = role === "reprise" || (role === "chorus" && occurrence === roles.filter((item) => item === "chorus").length);
+      const contrast = experimental && index === exchangeIndex;
       const strength = prior || theme ? final ? "moderate" : "subtle" : ENERGY_PROFILES[role].strength;
-      const varied = varyLoop(base, strength, keep, sectionSeed);
-      const configured = { ...varied, id: `${id}-music`, settings: { ...varied.settings, section: GENERATION_ROLES[role] } };
-      loop = shapeRole(configured, role, identity.primaryMotif, identity.supportingMotif, sectionSeed, !!prior);
-      if (role === "chorus" || role === "reprise") loop = strengthenStatement(loop, identity.primaryMotif, sectionSeed, final);
-      if (role === "outro") loop = finishOnTonic(loop, identity.primaryMotif, sectionSeed);
-      loop = fitBounds(loop, NO_KEEP);
+      const varied = varyLoop(base, contrast && strength === "subtle" ? "moderate" : strength, keep, sectionSeed,
+        contrast ? "experimental" : "standard");
+      const settings = { ...withComposition(varied.settings, composition), section: GENERATION_ROLES[role] };
+      const configured = { ...varied, id: `${id}-music`, settings };
+      loop = shapeRole(configured, role, identity.primaryMotif, identity.supportingMotif, sectionSeed, !!prior, locked, contrast);
+      if (!locked.chords && (role === "chorus" || role === "reprise")) {
+        loop = strengthenStatement(loop, identity.primaryMotif, sectionSeed, final);
+      }
+      // Recasting the final span also requires adapting the lines above it.
+      if (role === "outro" && !locked.chords && !locked.melody && !locked.bass) {
+        loop = finishOnTonic(loop, identity.primaryMotif, sectionSeed);
+      }
+      loop = fitBounds(loop, locked);
       // Song roles live in arrangement metadata. Generation metadata records
       // the derived event revision while the actual original stays intact.
       loop = { ...loop, settings: { ...loop.settings, layers: {
         chords: loop.chords.some((span) => span.notes.length > 0), melody: loop.melody.length > 0,
         bass: loop.bass.length > 0, drums: loop.drums.length > 0,
       } }, generation: {
-        seed: sectionSeed, engineVersion: SONG_SKETCH_ENGINE_VERSION,
+        seed: sectionSeed, engineVersion,
         layerRevisions: { chords: 0, melody: 0, bass: 0, drums: 0 },
       } };
     }
@@ -466,28 +508,31 @@ export function createSongSketch(source: GeneratedLoop, structure: SongStructure
       songSection: {
         structure, role, occurrence, sourceLoopId: source.id, sourceRevisionId: identity.fingerprint,
         sourceMotifId: identity.motifId, sketchSeed: seed >>> 0, seed: sectionSeed,
-        engineVersion: SONG_SKETCH_ENGINE_VERSION, kept: index === sourceIndex,
+        engineVersion, kept: index === sourceIndex,
+        ...(experimental && { preservedLayers: { ...locked } }),
       },
     });
   });
   return sections.map((section, index) => section.songSection!.kept ? section : {
     ...section, loop: connectSection(section.loop, section.songSection!.role, sections[index - 1]?.loop,
-      sections[index + 1]?.loop, NO_KEEP, "strong", identity.primaryMotif),
+      sections[index + 1]?.loop, locked, "strong", identity.primaryMotif),
   });
 }
 
 /** Reinterpret just one section through Keep & Vary. The actual adjacent
  * section can guide a new ending, and the rest of the arrangement stays exact. */
 export function developSongSection(sections: SavedLoop[], index: number, strength: VariationStrength,
-  preservedLayers: LayerToggles, seed: number): SavedLoop[] {
+  preservedLayers: LayerToggles, seed: number,
+  composition: CompositionMode = sections[index]?.loop.settings.composition ?? "standard"): SavedLoop[] {
   const current = sections[index];
   if (!current?.songSection || current.songSection.kept) return sections;
-  const varied = varyLoop(current.loop, strength, preservedLayers, seed);
+  const varied = varyLoop(current.loop, strength, preservedLayers, seed, composition);
   if (varied === current.loop) return sections;
   const loop = connectSection(fitBounds(varied, preservedLayers), current.songSection.role, sections[index - 1]?.loop,
     sections[index + 1]?.loop, preservedLayers, strength);
+  const engineVersion = composition === "experimental" ? EXPERIMENTAL_ENGINE_VERSION : SONG_SKETCH_ENGINE_VERSION;
   return sections.map((section, i) => i === index ? {
-    ...current, loop, songSection: { ...current.songSection!, seed: seed >>> 0, engineVersion: SONG_SKETCH_ENGINE_VERSION },
+    ...current, loop, songSection: { ...current.songSection!, seed: seed >>> 0, engineVersion },
   } : section);
 }
 

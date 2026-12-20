@@ -7,11 +7,12 @@ interface LayerToggleGroupProps {
   onPreservedLayersChange: (next: LayerToggles) => void;
   onRerollLayer: (layer: LayerName) => void;
   canReroll: boolean;
+  protectKept: boolean;
 }
 
 const LAYER_OPTIONS: LayerName[] = ["chords", "melody", "bass", "drums"];
 
-export function LayerToggleGroup({ value, onChange, preservedLayers, onPreservedLayersChange, onRerollLayer, canReroll }: LayerToggleGroupProps) {
+export function LayerToggleGroup({ value, onChange, preservedLayers, onPreservedLayersChange, onRerollLayer, canReroll, protectKept }: LayerToggleGroupProps) {
   return (
     <table className="w-full text-sm">
       <thead className="text-xs text-muted-foreground">
@@ -52,9 +53,9 @@ export function LayerToggleGroup({ value, onChange, preservedLayers, onPreserved
               <button
                 type="button"
                 onClick={() => onRerollLayer(layer)}
-                disabled={!canReroll}
+                disabled={!canReroll || (protectKept && preservedLayers[layer])}
                 className="inline-flex items-center justify-center rounded-md border border-border bg-white/60 px-3 py-1.5 text-sm text-foreground shadow-sm transition hover:bg-white/80 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white/5 dark:hover:bg-white/10"
-                title={`Reroll ${layer}`}
+                title={protectKept && preservedLayers[layer] ? "Clear Keep to reroll this layer" : `Reroll ${layer}`}
                 aria-label={`Reroll ${layer}`}
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true">

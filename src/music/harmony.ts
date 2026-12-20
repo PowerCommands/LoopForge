@@ -3,6 +3,7 @@ import type { RandomSource } from "./random";
 import type { ChordEvent, LoopSettings, Mood } from "./types";
 
 type KeyScale = ReturnType<typeof Key.majorKey> | ReturnType<typeof Key.minorKey>["natural"];
+export type ExperimentalHarmony = "approach" | "pedal";
 
 interface DegreeHarmony {
   degree: number;
@@ -279,13 +280,19 @@ function nearestPitch(tone: string, target: number, minimum: number, maximum: nu
   return pitches.reduce((nearest, pitch) => Math.abs(pitch - target) < Math.abs(nearest - target) ? pitch : nearest, pitches[0] ?? target);
 }
 
+function bassRange(settings: LoopSettings) {
+  const register = settings.sequence.register;
+  return {
+    minimum: register === "low" ? 31 : register === "high" ? 42 : 34,
+    maximum: register === "low" ? 43 : register === "high" ? 55 : 48,
+  };
+}
+
 function intendedBassNotes(
   chords: ReturnType<typeof Chord.get>[], progression: DegreeHarmony[], context: HarmonicContext, settings: LoopSettings,
   profile: HarmonyProfile, random: RandomSource,
 ): number[] {
-  const register = settings.sequence.register;
-  const minimum = register === "low" ? 31 : register === "high" ? 42 : 34;
-  const maximum = register === "low" ? 43 : register === "high" ? 55 : 48;
+  const { minimum, maximum } = bassRange(settings);
   const basses: number[] = [];
   const keyName = `${context.tonic} ${context.mode === "ionian" ? "major" : "minor"}`;
   const functions = chords.map((chord, index) => Key.analyzeChord(keyName, chord.symbol, {
@@ -327,7 +334,68 @@ export function bassSymbol(symbol: string, root: string, bassNote: number, tones
   return `${symbol}/${bass}`;
 }
 
-function planProgression(context: HarmonicContext, settings: LoopSettings, random: RandomSource): ChordEvent[] {
+interface PlannedHarmony {
+  chord: ReturnType<typeof Chord.get>;
+  roman: string;
+  bassNote: number;
+}
+
+/** Reinterpret a single approach to a real destination, including the loop seam.
+ * The dominant's third rises to the target root. A tritone substitute can
+ * approach from above with the same guide-tone tritone in the upper voices. */
+function approachTarget(plan: PlannedHarmony[], context: HarmonicContext, settings: LoopSettings, random: RandomSource): boolean {
+  const targets = plan.flatMap(({ chord }, index) => {
+    // Keep the opening chord and avoid requiring a repeat to finish an outro.
+    if (index === 1 || (index === 0 && settings.section === "outro")) return [];
+    if (chord.quality !== "Major" && chord.quality !== "Minor") return [];
+    const weight = chord.tonic === context.tonic ? 1 : 5;
+    return [{ index, weight: index === 0 ? weight : weight * 2 }];
+  });
+  if (!targets.length) return false;
+  const { index } = chooseWeighted(targets, targets.map((target) => target.weight), random);
+  const target = plan[index];
+  const root = target.chord.tonic!;
+  const { minimum, maximum } = bassRange(settings);
+  target.bassNote = nearestPitch(root, target.bassNote, minimum, maximum);
+  const substituteChance = settings.mood === "Intense" || settings.mood === "Dark" ? 0.5 : 0.15;
+  const descending = target.bassNote === minimum || (target.bassNote < maximum && random() < substituteChance);
+  // Keep the familiar dominant spelling. For a chromatic descent, avoid
+  // double-flat chord names such as Bbb7 on the way to Ab.
+  const dominantRoot = descending ? Note.simplify(Note.transpose(root, "2m")) : Note.transpose(root, "5P");
+  plan[(index + plan.length - 1) % plan.length] = {
+    chord: Chord.get(`${dominantRoot}7`),
+    roman: (descending ? "subV" : "V") + (root === context.tonic ? "" : `/${target.roman}`),
+    bassNote: target.bassNote + (descending ? 1 : -1),
+  };
+  return true;
+}
+
+/** Keep the opening bass while the upper voices exchange diatonic or
+ * parallel-mode triads. Only use chord tones as pedal notes. */
+function exchangeOverPedal(plan: PlannedHarmony[], context: HarmonicContext, settings: LoopSettings, random: RandomSource): void {
+  const { bassNote, chord: opening } = plan[0];
+  const openingClasses = pitchClasses(opening.notes);
+  const parallel = context.mode === "ionian" ? Key.minorKey(context.tonic).natural : Key.majorKey(context.tonic);
+  const preferMinor = settings.mood === "Dark" || settings.mood === "Intense";
+  const preferMajor = settings.mood === "Bright";
+  const options = [...context.degrees, ...getKeyDegrees(parallel)].flatMap(({ symbol, roman }) => {
+    const chord = Chord.get(symbol);
+    if (chord.quality === "Diminished" || chord.tonic === opening.tonic ||
+      !pitchClasses(chord.notes).has(bassNote % 12) || (plan[1].chord.symbol === symbol && plan[1].bassNote === bassNote)) return [];
+    const matchesMood = chord.quality === "Minor" ? preferMinor : preferMajor;
+    const shared = chord.notes.filter((note) => openingClasses.has(Note.chroma(note))).length;
+    return [{ chord, roman, weight: (matchesMood ? 3 : 1) * shared }];
+  });
+  if (!options.length) return;
+  const { chord, roman } = chooseWeighted(options, options.map((option) => option.weight), random);
+  plan[1] = { chord, roman, bassNote };
+  const third = plan[2];
+  if (third && third.chord.notes.slice(0, 3).some((tone) => Note.chroma(tone) === bassNote % 12)) {
+    third.bassNote = bassNote;
+  }
+}
+
+function planProgression(context: HarmonicContext, settings: LoopSettings, random: RandomSource, strategy?: ExperimentalHarmony): ChordEvent[] {
   const profile = PROFILES[settings.mood];
   const degrees = chooseModalInflection(pickDegrees(context, settings, profile, random), context, settings, profile, random);
   const symbols = new Map<string, string>();
@@ -344,18 +412,21 @@ function planProgression(context: HarmonicContext, settings: LoopSettings, rando
     return Chord.get(symbol);
   });
   const bassNotes = intendedBassNotes(chords, degrees, context, settings, profile, random);
+  const plan = chords.map((chord, index) => ({ chord, roman: degrees[index].roman, bassNote: bassNotes[index] }));
+  if (strategy === "pedal" || (strategy === "approach" && !approachTarget(plan, context, settings, random))) {
+    exchangeOverPedal(plan, context, settings, random);
+  }
 
   function createSpan(chordIndex: number, time: number, duration: number): ChordEvent {
-    const chord = chords[chordIndex];
+    const { chord, roman, bassNote } = plan[chordIndex];
     const root = chord.tonic!;
-    const bassNote = bassNotes[chordIndex];
     const suspended = chord.type.includes("suspended");
     return {
       id: "",
       symbol: bassSymbol(chord.symbol, root, bassNote, chord.notes),
       root,
       quality: suspended ? "suspended" : chord.quality.toLowerCase(),
-      harmonicFunction: degrees[chordIndex].roman,
+      harmonicFunction: roman,
       bassNote,
       tones: [...chord.notes],
       bar: Math.floor(time / 4),
@@ -365,7 +436,7 @@ function planProgression(context: HarmonicContext, settings: LoopSettings, rando
     };
   }
 
-  return chords.flatMap((_, bar) => {
+  return plan.flatMap((_, bar) => {
     const time = bar * 4;
     return settings.section === "bridge" && bar < settings.length - 1
       ? [createSpan(bar, time, 2), createSpan(bar + 1, time + 2, 2)]
@@ -458,9 +529,10 @@ function regeneratePlan(existing: ChordEvent[], context: HarmonicContext, settin
 
 export function buildProgression(
   context: HarmonicContext, settings: LoopSettings, random: RandomSource, eventPrefix: string, existingProgression?: ChordEvent[],
+  strategy?: ExperimentalHarmony,
 ): ChordEvent[] {
   const retained = existingProgression && regeneratePlan(existingProgression, context, settings);
-  const progression = retained?.length ? retained : planProgression(context, settings, random);
+  const progression = retained?.length ? retained : planProgression(context, settings, random, strategy);
   const voicings = chooseVoicings(progression, settings, random);
   const baseVelocity = PROFILES[settings.mood].velocity;
   return progression.map((span, index) => {

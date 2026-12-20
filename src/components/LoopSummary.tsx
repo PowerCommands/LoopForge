@@ -51,6 +51,7 @@ export function LoopSummary({ loop, compact = false, onTempoChange }: LoopSummar
           </label>
         </li>
         <li>Section: {formatSectionLabel(loop.settings.section)}</li>
+        {loop.settings.composition === "experimental" && <li>Composition: Experimental</li>}
         <li>
           Chord progression:{" "}
           {loop.chords.length > 0

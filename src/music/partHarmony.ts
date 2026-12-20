@@ -80,6 +80,17 @@ function pitchesInRegister(classes: Set<number>, register: Register): number[] {
     .filter((pitch) => classes.has(pitch % 12));
 }
 
+/** Project a transformed interval onto the current harmony in the player's register. */
+export function responsePitch(chord: ChordEvent, layer: "melody" | "bass", register: SequenceRegister,
+  target: number, previous?: number): number {
+  const range = layer === "melody" ? MELODY_REGISTERS[register] : BASS_REGISTERS[register];
+  const pitches = pitchesInRegister(chordPitchClasses(chord), range);
+  const cost = (pitch: number) => Math.abs(pitch - target)
+    + (previous === undefined ? 0 : Math.max(0, Math.abs(pitch - previous) - 7) * 2)
+    + (layer === "melody" ? melodicVoicingCost(pitch, chord, range, false) : bassVoicingCost(pitch, chord));
+  return pitches.reduce((best, pitch) => cost(pitch) < cost(best) ? pitch : best);
+}
+
 function nearestDistance(pitch: number, targets: number[]): number {
   return Math.min(...targets.map((target) => Math.abs(pitch - target)));
 }

@@ -1,4 +1,6 @@
 import { Note } from "tonal";
+import { chooseTreatment, developAnswers, type Treatment } from "./experimental";
+import { audibleLayersForLoop } from "./loopHistory";
 import { applyGrooveToBeat } from "./groove";
 import { describeGroove, grooveTolerance, isPrimaryBeat, isQuarterBeat, nominalPosition, type GrooveIdentity } from "./grooveIdentity";
 import type { HookFocus } from "./hook";
@@ -8,6 +10,7 @@ import type { ChordEvent, DrumEvent, GeneratedLoop, LayerToggles, Mood, MusicalE
 type GrooveMode = "generate" | "reroll" | VariationStrength;
 type PerformancePart = "chords" | "melody" | "bass" | DrumEvent["instrument"];
 interface GrooveOptions {
+  treatment?: Treatment;
   mode: GrooveMode;
   keep: LayerToggles;
   seed: number;
@@ -370,6 +373,9 @@ function performChords(chords: ChordEvent[], melody: TimedNote[], bass: TimedNot
   const density = context.loop.settings.sequence.density;
   return chords.map((span) => {
     if (span.edited || span.notes.some((note) => !hasProvenance(note) || !isWithinLoop(note, context)) || !span.notes.length) return span;
+    // A delayed upper voice joins sustaining lower voices. Treating it as a
+    // second chord would cut off the foundation before that voice arrives.
+    if (span.notes.some((note) => note.articulation === "delayed")) return span;
     const attacks = [...new Set(span.notes.map((note) => note.time))].sort((a, b) => a - b);
     const primary = span.notes.filter((note) => note.time === span.time);
     if (!primary.length || attacks.length > 2 || attacks[0] !== span.time) return span;
@@ -428,6 +434,11 @@ export function developGroove(loop: GeneratedLoop, options: GrooveOptions): Gene
       bass: options.keep.bass ? options.source.bass : loop.bass,
       drums: options.keep.drums ? options.source.drums : loop.drums,
     };
+  }
+  if (loop.settings.composition === "experimental" && options.mode !== "subtle") {
+    const treatment = options.treatment ?? chooseTreatment({ ...loop.settings, layers: audibleLayersForLoop(loop) },
+      options.seed, options.keep);
+    loop = developAnswers(loop, treatment, options.keep, options.mode === "moderate");
   }
   const identity = describeGroove(loop);
   if (!identity.bars.length) return loop;

@@ -1,5 +1,6 @@
 import { Note } from "tonal";
 import { generateDrumPattern } from "../lib/generation/drumGenerator";
+import { chooseTreatment, EXPERIMENTAL_ENGINE_VERSION, withComposition } from "./experimental";
 import { applyGrooveToBeat, getRhythmicStepCount } from "./groove";
 import { developGroove } from "./groovePerformance";
 import { buildProgression, getHarmonicContext } from "./harmony";
@@ -10,6 +11,7 @@ import { createGenerationSeed, createRandomStream, GENERATION_ENGINE_VERSION, ty
 import { createBaseSequencePattern, createPatternForBar, getPatternStepDuration, getSequenceWindows, type SequenceWindow } from "./sequence";
 import type {
   ChordEvent,
+  CompositionMode,
   GeneratedLoop,
   LayerName,
   LayerToggles,
@@ -198,12 +200,16 @@ function getEventPrefix(loopId: string, layer: LayerName, revision: number): str
 
 export function generateLoop(settings: LoopSettings, seed = createGenerationSeed()): GeneratedLoop {
   const generation = createGenerationMetadata(seed);
-  const id = `loop-${generation.seed}`;
+  const experimental = settings.composition === "experimental";
+  if (experimental) generation.engineVersion = EXPERIMENTAL_ENGINE_VERSION;
+  const id = `${experimental ? "experimental" : "loop"}-${generation.seed}`;
   const profile = MOOD_PROFILES[settings.mood];
   const sectionProfile = getSectionProfile(settings.section);
   const context = getHarmonicContext(settings);
   const scaleNotes = context.scaleNotes;
-  const progression = buildProgression(context, settings, createRandomStream(seed, "chords"), getEventPrefix(id, "chords", 0));
+  const treatment = chooseTreatment(settings, seed);
+  const progression = buildProgression(context, settings, createRandomStream(seed, "chords"), getEventPrefix(id, "chords", 0),
+    undefined, treatment === "approach" || treatment === "pedal" ? treatment : undefined);
   const hook = createHookPlan(settings, createRandomStream(seed, "hook:plan"));
   const performanceFocus = audibleHookFocus(hook, settings.layers);
   const bass = settings.layers.bass
@@ -229,23 +235,24 @@ export function generateLoop(settings: LoopSettings, seed = createGenerationSeed
     drums,
   };
   return developGroove(loop, {
-    mode: "generate", seed: generation.seed,
+    mode: "generate", seed: generation.seed, treatment,
     hookFocus: performanceFocus,
     keep: { chords: false, melody: false, bass: false, drums: false },
   });
 }
 
-export function rerollGeneratedLoopLayer(existingLoop: GeneratedLoop, _settings: LoopSettings, layer: LayerName): GeneratedLoop {
+export function rerollGeneratedLoopLayer(existingLoop: GeneratedLoop, settingsForNextLoop: LoopSettings, layer: LayerName,
+  composition: CompositionMode = settingsForNextLoop.composition ?? existingLoop.settings.composition ?? "standard"): GeneratedLoop {
   // Regenerate within the existing idea's musical context. The Studio controls
   // can hold different settings for the next full generation operation.
-  const settings = { ...existingLoop.settings, layers: { ...existingLoop.settings.layers, [layer]: true } };
+  const settings = { ...withComposition(existingLoop.settings, composition), layers: { ...existingLoop.settings.layers, [layer]: true } };
   // Preserve the saved seed and revision history when an older engine's
   // document receives a new layer. Legacy loops have a stable ID-based seed.
   const previousGeneration = existingLoop.generation
     ?? createGenerationMetadata(Math.floor(createRandomStream(0, existingLoop.id)() * 0x100000000));
   const generation = {
     ...previousGeneration,
-    engineVersion: GENERATION_ENGINE_VERSION,
+    engineVersion: composition === "experimental" ? EXPERIMENTAL_ENGINE_VERSION : GENERATION_ENGINE_VERSION,
     layerRevisions: {
       ...previousGeneration.layerRevisions,
       [layer]: previousGeneration.layerRevisions[layer] + 1,

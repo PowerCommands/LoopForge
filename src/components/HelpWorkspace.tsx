@@ -7,6 +7,11 @@ const HELP_SECTIONS = [
       "Choose key, scale, tempo, loop length, mood, generation layers and sequence settings for the next new idea. Current tempo changes the existing loop, and audible layers control monitoring independently. Reroll a layer to regenerate it in the current loop's musical context. Undo and redo also work after generation and rerolls.",
   },
   {
+    title: "Experimental composition",
+    body:
+      "Switch Composition to Experimental for the next action. Try Generate a few times, or keep the part you love and use Moderate or Strong Vary. Listen for a familiar gesture answered by another instrument, an unexpected chord or a pause before the rhythm returns. Subtle stays close. Experimental sketches carry kept layers through every section. Clear Keep to reroll a protected layer. To compare the two modes with the same starting settings, open Replay a seed and use Generate from seed in each mode. Both Generate actions start fresh and clear Keep.",
+  },
+  {
     title: "Keep & Vary",
     body:
       "After listening to an idea, check Keep beside the layers you want to preserve. Choose Subtle for a close interpretation, Moderate to develop the phrase, or Strong for broader changes in the accompaniment and response. Vary works on the current loop, with every kept event preserved. Undo and redo let you compare versions. Hear controls monitoring; individual rerolls replace the selected part. Generate starts a fresh idea and clears the Keep selection. Add a promising variation to your arrangement to retain it for Library use.",

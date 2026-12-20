@@ -44,7 +44,7 @@ interface LeftSidebarProps {
   onVariationStrengthChange: (strength: VariationStrength) => void;
   onRerollLayer: (layer: LayerName) => void;
   onAutoplayChange: (autoplay: boolean) => void;
-  onGenerate: () => void;
+  onGenerate: (seed?: number) => void;
   onVary: () => void;
   onPlay: () => void;
   onStop: () => void;
@@ -159,6 +159,33 @@ export function LeftSidebar({
                 ))}
               </Select>
             </ControlField>
+
+            <div className="space-y-2">
+              <ControlField label="Composition" htmlFor="composition" hint={settings.composition === "experimental"
+                ? "Explore unexpected chords, offbeat answers and space. Try Generate, reroll, Moderate or Strong Vary, or a song sketch."
+                : "Use the familiar sound for new loops, variations and sketches."}>
+                <Select id="composition" aria-label="Composition" value={settings.composition ?? "standard"}
+                  onChange={(event) => onUpdateSetting("composition", event.target.value === "experimental" ? "experimental" : undefined)}>
+                  <option value="standard">Standard</option>
+                  <option value="experimental">Experimental</option>
+                </Select>
+              </ControlField>
+              <details className="text-xs text-muted-foreground">
+                <summary className="cursor-pointer">Replay a seed</summary>
+                <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={(event) => {
+                  event.preventDefault();
+                  const seed = Number(new FormData(event.currentTarget).get("seed"));
+                  if (Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff) onGenerate(seed);
+                }}>
+                  <ControlField label="Generation seed" htmlFor="composition-seed">
+                    <Input key={loop?.generation?.seed} id="composition-seed" name="seed" className="w-36"
+                      type="number" min={0} max={4294967295} step={1} required defaultValue={loop?.generation?.seed} />
+                  </ControlField>
+                  <Button type="submit" variant="secondary" disabled={!canGenerate}>Generate from seed</Button>
+                  <span>Starts fresh with these settings. Switch composition and reuse the seed to compare. Edits and variations require the saved idea.</span>
+                </form>
+              </details>
+            </div>
 
             <ControlField label="Section" htmlFor="section" hint="Shapes the loop for its role in a song.">
               <Select
@@ -328,9 +355,11 @@ export function LeftSidebar({
               onPreservedLayersChange={onPreservedLayersChange}
               onRerollLayer={onRerollLayer}
               canReroll={hasCurrentLoop}
+              protectKept={settings.composition === "experimental"}
             />
             <p className="mt-2 text-xs text-muted-foreground">
-              Hear controls Studio playback only. Keep preserves layers during Vary.
+              Hear controls Studio playback only. Keep protects layers during Vary and Develop.
+              {settings.composition === "experimental" && " Experimental sketches also keep these layers throughout. Generate starts fresh."}
             </p>
             <section className="mt-4 rounded-lg border border-border bg-white/45 p-3 dark:bg-white/5" aria-label="Keep &amp; Vary">
               <div className="flex items-end gap-2">
@@ -386,7 +415,7 @@ export function LeftSidebar({
         </CardHeader>
         <CardContent>
           <div className="flex flex-nowrap items-center gap-3 overflow-x-auto">
-            <Button type="button" onClick={onGenerate} disabled={!canGenerate} className="shrink-0 gap-2 px-3" title="Generate">
+            <Button type="button" onClick={() => onGenerate()} disabled={!canGenerate} className="shrink-0 gap-2 px-3" title="Generate">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={iconClassName} aria-hidden="true">
                 <rect x="5" y="5" width="14" height="14" rx="2.5" />
                 <circle cx="9" cy="9" r="1" fill="currentColor" stroke="none" />

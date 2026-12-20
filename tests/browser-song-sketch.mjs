@@ -59,6 +59,7 @@ async function evaluate(expression) {
 const until = (expression, label, timeout) => retry(() => evaluate(expression), label, timeout);
 const draft = () => evaluate('JSON.parse(localStorage.getItem("loop-forge-studio-draft"))');
 const library = () => evaluate('JSON.parse(localStorage.getItem("loop-forge-arrangement-library"))');
+const composition = 'select[aria-label="Composition"]';
 
 async function click(selector) {
   const expression = `document.querySelector(${JSON.stringify(selector)})`;
@@ -92,14 +93,113 @@ async function setChecked(selector, checked) {
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector)})?.checked`), checked);
 }
 
-async function download(extension, action) {
+async function download(extension, action, { keepFile = false } = {}) {
   const files = new Set(await readdir(downloads));
   await action();
   const filename = await retry(async () => (await readdir(downloads)).find((name) => name.endsWith(extension) && !files.has(name)), `${extension} download`, 30000);
   const path = join(downloads, filename);
   const bytes = await readFile(path);
-  await rm(path);
-  return { filename, bytes };
+  if (!keepFile) await rm(path);
+  return { filename, path, bytes };
+}
+
+async function generateFromSeed(seed) {
+  const summary = 'details:not([open]):has(#composition-seed) > summary';
+  if (await evaluate(`!!document.querySelector('${summary}')`)) await click(summary);
+  await change("#composition-seed", seed);
+  await clickText("Generate from seed");
+  const { loop } = await draft();
+  assert.equal(loop.generation.seed, seed);
+  return loop;
+}
+
+async function checkLoopDevelopment() {
+  const original = await generateFromSeed(807);
+  assert.equal(original.settings.composition ?? "standard", "standard");
+  assert.equal(original.generation.engineVersion, "6.0.0");
+  await evaluate(`(() => {
+    const grid = document.querySelector('svg[aria-label="Loop visualization piano roll editor"] > rect[fill="transparent"]');
+    const rect = grid.getBoundingClientRect();
+    grid.dispatchEvent(new PointerEvent("pointerdown", {
+      bubbles: true, clientX: rect.x + rect.width * 0.6, clientY: rect.y + rect.height * 0.3, pointerId: 1, button: 0,
+    }));
+  })()`);
+  const edited = await retry(async () => {
+    const { loop } = await draft();
+    return loop.melody.length === original.melody.length + 1 && loop;
+  }, "piano roll insertion");
+  for (const note of original.melody) assert.deepEqual(edited.melody.find(candidate => candidate.id === note.id), note);
+  for (const layer of ["chords", "bass", "drums"]) assert.deepEqual(edited[layer], original[layer]);
+
+  await setChecked('[aria-label="Keep melody"]', true);
+  await change(composition, "experimental");
+  assert.deepEqual((await draft()).loop, edited);
+  assert.equal(await evaluate('document.querySelector(\'[aria-label="Reroll melody"]\').disabled'), true);
+  await change("#variation-strength", "strong");
+  await click('button[title="Play"]');
+  await until('!!document.querySelector(\'button[title="Restart"]\')', "Studio playback");
+  await click('button[title="Vary"]');
+  const varied = (await draft()).loop;
+  assert.equal(varied.settings.composition, "experimental");
+  assert.equal(varied.generation.variation.engineVersion, "8.0.0");
+  assert.equal(varied.generation.variation.parentLoopId, edited.id);
+  assert.deepEqual(varied.melody, edited.melody);
+  assert.notDeepEqual(varied.drums, edited.drums);
+  await click('[aria-label="Undo"]');
+  assert.deepEqual((await draft()).loop, edited);
+  await click('[aria-label="Redo"]');
+  assert.deepEqual((await draft()).loop, varied);
+  await click('[aria-label="Reroll drums"]');
+  const rerolled = (await draft()).loop;
+  assert.equal(rerolled.settings.composition, "experimental");
+  assert.equal(rerolled.generation.layerRevisions.drums, varied.generation.layerRevisions.drums + 1);
+  assert.notDeepEqual(rerolled.drums, varied.drums);
+  for (const layer of ["chords", "melody", "bass"]) assert.deepEqual(rerolled[layer], varied[layer]);
+  await until('!!document.querySelector(\'button[title="Restart"]\')', "Studio playback after reroll");
+  await click('button[title="Stop"]');
+  await setChecked('[aria-label="Keep melody"]', false);
+  await setChecked('[aria-label="Hear melody"]', false);
+  checkMidi(await download(".mid", () => click('button[title="Export MIDI"]')), [{ loop: rerolled }]);
+  checkWav(await download(".wav", () => click('button[title="Export WAV"]')), [rerolled], { repeating: true });
+  const experimental = await generateFromSeed(807);
+  assert.equal(experimental.settings.composition, "experimental");
+  const performance = loop => events(loop).map(({ layer, pitch, time, duration, velocity }) =>
+    [layer, pitch, time, duration, velocity]);
+  assert.notDeepEqual(performance(experimental), performance(original));
+  await click('button[title="Generate"]');
+  assert.equal((await draft()).loop.settings.composition, "experimental");
+  assert.deepEqual(await generateFromSeed(807), experimental);
+  console.log("Seed 807 replay, Standard generation, piano roll edit, Experimental Vary with exact melody Keep, Undo/Redo and drum reroll passed.");
+  return experimental;
+}
+
+async function checkBackupRestore() {
+  const previousDraft = await draft();
+  const previousLibrary = await library();
+  await clickText("Settings");
+  const backup = await download(".json", () => clickText("Backup"), { keepFile: true });
+  assert.equal(JSON.parse(backup.bytes.toString("utf8")).version, "2.0.0");
+
+  // Change both collections in this temporary profile so a no-op restore fails.
+  await clickText("Studio");
+  await change(composition, "standard");
+  await click('button[title="Generate"]');
+  assert.equal((await draft()).loop.settings.composition ?? "standard", "standard");
+  await change('[aria-label="Arrangement name"]', "Temporary copy after backup");
+  await clickText("Save Arrangement");
+  assert.equal((await library()).length, previousLibrary.length + 1);
+
+  await clickText("Settings");
+  const { root: documentNode } = await send("DOM.getDocument");
+  const { nodeId } = await send("DOM.querySelector", { nodeId: documentNode.nodeId, selector: 'input[type="file"]' });
+  await send("DOM.setFileInputFiles", { nodeId, files: [backup.path] });
+  await clickText("Restore Backup", 'document.querySelector(\'[role="alertdialog"]\')');
+  await until('document.body.innerText.includes("Backup restored successfully.")', "backup restored");
+  assert.deepEqual(await library(), previousLibrary);
+  assert.deepEqual(await draft(), previousDraft);
+  await clickText("Studio");
+  assert.equal(await evaluate(`document.querySelector('${composition}').value`), "experimental");
+  console.log("Downloaded JSON backup restored the complete Experimental draft and Library.");
 }
 
 function events(loop) {
@@ -119,7 +219,7 @@ function checkMidi(file, sections) {
   const expected = [];
   let startBeat = 0;
   for (const { loop, name } of sections) {
-    assert.ok(midi.header.meta.some(event => event.text === name && event.ticks === startBeat * midi.header.ppq));
+    if (name !== undefined) assert.ok(midi.header.meta.some(event => event.text === name && event.ticks === startBeat * midi.header.ppq));
     for (const event of events(loop)) {
       const time = startBeat + event.time;
       const ticks = Math.round(time * midi.header.ppq);
@@ -144,7 +244,7 @@ function checkMidi(file, sections) {
   console.log(`MIDI downloaded ${file.filename}: ${notes.length} notes, ${file.bytes.length} bytes; event pitch/onset/gate/velocity/layer, section markers and endpoint verified`);
 }
 
-function checkWav(file, loops) {
+function checkWav(file, loops, { repeating = false } = {}) {
   const data = file.bytes;
   assert.equal(data.toString("ascii", 0, 4), "RIFF");
   assert.equal(data.toString("ascii", 8, 12), "WAVE");
@@ -154,7 +254,8 @@ function checkWav(file, loops) {
   const frames = data.readUInt32LE(40) / 6;
   assert.equal(data.length, frames * 6 + 44);
   const nominalFrames = Math.round(loops.reduce((seconds, loop) => seconds + loop.totalBeats * 60 / loop.settings.tempo, 0) * 48000);
-  assert.ok(frames >= nominalFrames && frames <= nominalFrames + 48000);
+  if (repeating) assert.equal(frames, nominalFrames);
+  else assert.ok(frames >= nominalFrames && frames <= nominalFrames + 48000);
   assert.ok(data.subarray(44).some(value => value !== 0), "WAV silent");
   console.log(`WAV downloaded ${file.filename}: ${frames} frames, ${data.length} bytes; stereo 48 kHz 24-bit PCM verified`);
 }
@@ -195,7 +296,8 @@ try {
   await send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
   await send("Page.navigate", { url: server.resolvedUrls.local[0] });
   await until('!!document.querySelector(\'button[title="Generate"]\') && !!localStorage.getItem("loop-forge-studio-draft")', "studio ready");
-  assert.ok((await evaluate('document.querySelector("footer").innerText')).includes("Version 1.0.007"));
+  assert.ok((await evaluate('document.querySelector("footer").innerText')).includes("Version 1.0.008"));
+  assert.equal(await evaluate(`document.querySelector('${composition}').value`), "standard");
 
   // A fast, short bass-driven chorus also keeps full playback practical.
   await change("#key", "Eb");
@@ -206,8 +308,8 @@ try {
   await change("#section", "chorus");
   await change("#sequence-groove", "swing");
   await change("#sequence-style", "syncopated");
-  await click('button[title="Generate"]');
-  const source = (await draft()).loop;
+  const source = await checkLoopDevelopment();
+  assert.equal(source.generation.engineVersion, "8.0.0");
   assert.equal(source.settings.key, "Eb");
   assert.equal(source.settings.section, "chorus");
   await click('[title="Add loop"]');
@@ -234,6 +336,7 @@ try {
   assert.equal(created.savedLoops.length, 6);
   assert.deepEqual(created.savedLoops.find(section => section.loop.id === source.id)?.loop, source);
   assert.ok(created.savedLoops.every(section => section.songSection?.sourceLoopId === source.id));
+  assert.ok(created.savedLoops.every(section => section.loop.settings.composition === "experimental"));
   assert.deepEqual((await library()).find(arrangement => arrangement.id === original.id), original);
   await click('[aria-label="Undo arrangement"]');
   assert.deepEqual((await draft()).savedLoops, original.loops);
@@ -253,6 +356,7 @@ try {
   await click(rowSelector(developIndex, 'button[aria-label^="Develop section"]'));
   const developed = (await draft()).savedLoops;
   assert.notDeepEqual(developed[developIndex].loop, before[developIndex].loop);
+  assert.equal(developed[developIndex].loop.generation.variation.engineVersion, "8.0.0");
   assert.deepEqual(developed[developIndex].loop.bass, before[developIndex].loop.bass);
   for (const [index, section] of developed.entries()) if (index !== developIndex) assert.deepEqual(section, before[index]);
   await click('[aria-label="Undo arrangement"]');
@@ -271,7 +375,7 @@ try {
   await until('!!document.querySelector(\'button[title="Play"]\')', "complete arrangement played", 25000);
 
   const loops = developed.map(section => section.loop);
-  await change('[aria-label="Arrangement name"]', "Phase 07 song sketch");
+  await change('[aria-label="Arrangement name"]', "Phase 08 song sketch");
   checkMidi(await download(".mid", async () => {
     await clickText("Export Arrangement");
     await clickText("Download", 'document.querySelector(\'[role="dialog"]\')');
@@ -282,10 +386,12 @@ try {
     await clickText("Download", 'document.querySelector(\'[role="dialog"]\')');
   }), loops);
   await clickText("Save Arrangement");
-  const saved = (await library()).find(arrangement => arrangement.name === "Phase 07 song sketch");
+  const saved = (await library()).find(arrangement => arrangement.name === "Phase 08 song sketch");
   assert.deepEqual(saved.loops, developed);
+  await checkBackupRestore();
   await send("Page.reload", { ignoreCache: true });
   await until('!!document.querySelector(\'button[title="Generate"]\')', "reload studio");
+  assert.equal(await evaluate(`document.querySelector('${composition}').value`), "experimental");
   assert.deepEqual((await draft()).savedLoops, developed);
   assert.deepEqual((await draft()).loop, source);
   assert.deepEqual((await library()).find(arrangement => arrangement.id === saved.id), saved);
@@ -320,11 +426,14 @@ try {
   await clickText("Open Loop");
   assert.deepEqual((await draft()).loop, developed[developIndex].loop);
   await change("#song-structure", "progressive");
+  await setChecked('[aria-label="Keep bass"]', true);
   await clickText("Create Song Sketch");
   await clickText("Create Sketch");
   const next = (await draft()).savedLoops;
   assert.ok(next.every(section => section.songSection?.structure === "progressive"));
   assert.deepEqual(next.find(section => section.loop.id === developed[developIndex].loop.id)?.loop, developed[developIndex].loop);
+  for (const section of next) assert.deepEqual(section.loop.bass, developed[developIndex].loop.bass);
+  await setChecked('[aria-label="Keep bass"]', false);
   await change("#song-structure", "standard");
   await clickText("Create Song Sketch");
   await clickText("Create Sketch");
@@ -336,7 +445,7 @@ try {
   assert.deepEqual((await library()).find(arrangement => arrangement.id === original.id), original);
   assert.equal(await evaluate('document.querySelectorAll(\'[role="alert"]\').length'), 0);
   assert.deepEqual(errors, []);
-  console.log("Production Chrome song sketch workflow PASS (footer 1.0.007): source selection, templates, preview, arrangement playback, exact preservation, direct and Library exports, save/reload/reopen, no alerts or console errors.");
+  console.log("Production Chrome song sketch workflow PASS (footer 1.0.008) including all templates, preview, arrangement playback, exact preservation, Studio and Library exports and save/reload/reopen with no alerts or console errors.");
 } finally {
   if (errors.length) console.log("Browser errors:", errors);
   if (socket?.readyState === WebSocket.OPEN) {

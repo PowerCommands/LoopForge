@@ -93,6 +93,8 @@ export function normalizeSequenceSettings(sequence?: Partial<SequenceSettings> |
 
 export function normalizeLoopSettings(settings?: Partial<LoopSettings> | null): LoopSettings {
   return {
+    ...(settings?.composition === "standard" || settings?.composition === "experimental"
+      ? { composition: settings.composition } : {}),
     key: settings?.key ?? DEFAULT_SETTINGS.key,
     scale: settings?.scale === "Minor" ? "Minor" : settings?.scale === "Major" ? "Major" : DEFAULT_SETTINGS.scale,
     tempo:

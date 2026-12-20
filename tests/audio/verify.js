@@ -224,6 +224,19 @@ export async function verify(rows) {
     const sketch = createSongSketch(driving, "minimal", 707);
     await run("six-section song sketch", sketch.map(({ loop }) => loop), true, true);
 
+    const experimental = { ...DEFAULT_SETTINGS, composition: "experimental", tempo: 165, length: 2 };
+    const exchanged = generateLoop(experimental, 14);
+    await run("experimental exchange", [exchanged]);
+    const stretched = generateLoop({ ...experimental, mood: "Calm",
+      sequence: { ...experimental.sequence, groove: "swing" } }, 1);
+    await run("experimental swing", [stretched]);
+    const displaced = generateLoop({
+      ...experimental, mood: "Intense", key: "A", scale: "Minor", tempo: 180,
+      sequence: { ...experimental.sequence, groove: "triplet", style: "syncopated" },
+    }, 2);
+    const progressive = createSongSketch(displaced, "progressive", 808);
+    await run("experimental progressive", progressive.map(({ loop }) => loop), true, true);
+
     const cancelled = engine.play(straight);
     engine.stop();
     check(!await cancelled, "Stopped request started playback");

@@ -466,7 +466,7 @@ export default function App() {
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement ||
-        (target instanceof HTMLElement && target.matches("button:focus-visible")) ||
+        (target instanceof HTMLElement && target.matches("summary, button:focus-visible")) ||
         target?.isContentEditable
       ) {
         return;
@@ -498,11 +498,11 @@ export default function App() {
     }));
   };
 
-  const handleGenerate = async () => {
+  const handleGenerate = async (seed?: number) => {
     if (!canGenerate) return;
     const generationSettings = normalizeLoopSettings(settings);
     setSettings(generationSettings);
-    const nextLoop = generateLoop(generationSettings);
+    const nextLoop = generateLoop(generationSettings, seed);
     const layers = audibleLayersForLoop(nextLoop);
     stopPlayback();
     dispatchLoop({ type: "open", loop: nextLoop, editingSavedLoopId: null });
@@ -516,7 +516,7 @@ export default function App() {
     if (!canVary) return;
     let nextLoop: GeneratedLoop;
     try {
-      nextLoop = varyLoop(currentLoop, variationStrength, preservedLayers);
+      nextLoop = varyLoop(currentLoop, variationStrength, preservedLayers, undefined, settings.composition ?? "standard");
     } catch (cause) {
       console.error(cause);
       setVariationStatus("Variation could not be created. Try again or change the preserved layers.");
@@ -532,7 +532,8 @@ export default function App() {
   };
 
   const handleRerollLayer = async (layer: LayerName) => {
-    const nextLoop = rerollGeneratedLoopLayer(currentLoop, currentLoop.settings, layer);
+    if (settings.composition === "experimental" && preservedLayers[layer]) return;
+    const nextLoop = rerollGeneratedLoopLayer(currentLoop, settings, layer, settings.composition ?? "standard");
     const layers = { ...audibleLayers, [layer]: true };
     const wasPlaying = playbackModeRef.current === "studio";
     dispatchLoop({ type: "edit", loop: nextLoop });
@@ -665,7 +666,7 @@ export default function App() {
 
   const handleCreateSongSketch = (structure: SongStructure) => {
     try {
-      const sections = createSongSketch(currentLoop, structure, createGenerationSeed());
+      const sections = createSongSketch(currentLoop, structure, createGenerationSeed(), settings.composition ?? "standard", preservedLayers);
       stopPlayback();
       setArrangementHistory((previous) => ({
         current: {
@@ -704,7 +705,7 @@ export default function App() {
     const original = savedLoops[index];
     if (!original?.songSection || original.songSection.kept) return;
     try {
-      const next = developSongSection(savedLoops, index, variationStrength, preservedLayers, createGenerationSeed());
+      const next = developSongSection(savedLoops, index, variationStrength, preservedLayers, createGenerationSeed(), settings.composition ?? "standard");
       const developed = next[index];
       if (loopsEqual(original.loop, developed.loop)) {
         setSketchStatus("No compatible development found. Change variation strength or clear Keep on another layer.");

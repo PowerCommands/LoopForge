@@ -6,6 +6,7 @@ export type SongStructure = "standard" | "minimal" | "progressive";
 export type SongSectionRole = Section | "pre-chorus" | "breakdown" | "development" | "reprise" | "main-theme";
 export type LayerName = "chords" | "melody" | "bass" | "drums";
 export type VariationStrength = "subtle" | "moderate" | "strong";
+export type CompositionMode = "standard" | "experimental";
 export type NoteLayerName = "chords" | "melody" | "bass";
 export type SequencePatternLength = 8 | 16;
 export type SequenceDensity = "low" | "medium" | "high";
@@ -40,6 +41,8 @@ export interface SequencePattern {
 }
 
 export interface LoopSettings {
+  /** Absent in earlier documents and equivalent to Standard. */
+  composition?: CompositionMode;
   key: string;
   scale: ScaleType;
   tempo: number;
@@ -129,6 +132,8 @@ export interface SavedLoop {
 
 /** Arrangement-level provenance and creative preservation for a developed song section. */
 export interface SongSectionMetadata {
+  /** Layer constraints used to create an experimental sketch. */
+  preservedLayers?: LayerToggles;
   structure: SongStructure;
   role: SongSectionRole;
   occurrence: number;

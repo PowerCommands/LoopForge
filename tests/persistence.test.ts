@@ -167,6 +167,30 @@ test("song sketch draft, Library and backup retain provenance, kept sections and
   assert.equal(storage.getItem(APP_STORAGE_KEYS.arrangements), rawLibrary);
 });
 
+test("experimental settings and sketch locks survive backup alongside older ideas and reject malformed changes", () => {
+  const storage = new MemoryStorage();
+  const old = generateLoop(DEFAULT_SETTINGS, 12);
+  const sketch = createSongSketch(old, "progressive", 81, "experimental", { ...DEFAULT_SETTINGS.layers, drums: false });
+  const mixed = { ...draft(old), settings: { ...old.settings, composition: "experimental" as const }, savedLoops: sketch,
+    editingSavedLoopId: null };
+  saveStudioDraft(mixed, storage);
+  const arrangement = createStoredArrangement("Paired ideas", "", sketch);
+  saveStoredArrangements([arrangement], storage);
+  const backup = serializeAppBackup(createAppBackupPayload(storage));
+  const restored = new MemoryStorage();
+  restoreAppBackup(parseAppBackup(backup), restored);
+  assert.deepEqual(loadStudioDraft(restored), mixed);
+  assert.deepEqual(loadStoredArrangements(restored), [arrangement]);
+  const invalid = createAppBackupPayload(storage);
+  const file = invalid.files.find(({ key }) => key === APP_STORAGE_KEYS.studioDraft)!;
+  const malformed = JSON.parse(file.value);
+  malformed.settings.composition = "unknown";
+  file.value = JSON.stringify(malformed);
+  assert.throws(() => restoreAppBackup(invalid, restored), /composition/);
+  assert.deepEqual(loadStudioDraft(restored), mixed);
+  assert.deepEqual(loadStoredArrangements(restored), [arrangement]);
+});
+
 test("generated, edited and rerolled loops survive the actual draft and library codecs", () => {
   const storage = new MemoryStorage();
   const fixtures = [

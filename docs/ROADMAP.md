@@ -2,7 +2,7 @@
 
 The roadmap expresses the approved strategic direction for LoopForge's evolution. The [product vision](PRODUCT_VISION.md) defines the intended creative experience. The [project status](PROJECT_STATUS.md) records current progress and verification.
 
-Phases 00–07 are implemented, with practical user evaluation of Phases 01, 02 and 04. The project owner authorized Phase 07 before completing Phase 06 listening evaluation. Phases 06 and 07 are available for local evaluation. Phases 08–09 remain planned and require separate authorization.
+Phases 00–08 are implemented. The project owner evaluated Phases 01, 02 and 04. Phase 08 concludes the planned modernization effort. See the [retrospective](MODERNIZATION_RETROSPECTIVE.md) for what changed and what still needs practical evaluation.
 
 ## Phase 00 – Project Governance & Documentation
 
@@ -81,26 +81,16 @@ Develop short musical ideas into coherent song sketches.
 - Bridges and contrasting sections, energy progression and musical transitions.
 - Arrangement alternatives.
 
-## Phase 08 – Musical Input & AI Workflow
+## Phase 08 – Experimental Composition
 
-Improve interoperability and development of externally supplied musical ideas.
+**Status:** Implemented for local evaluation. Final planned feature phase. See the [phase record](phases/phase-08-experimental-composition.md).
 
-- MIDI import, chord progression input and development of existing musical fragments.
-- DAW interoperability and AI-ready musical exports.
-- Suno-oriented workflows where appropriate, with optional external integrations.
+Explore surprising ideas within a recognizable musical identity. A single optional Studio mode selects mood-sensitive harmonic movement, responses, rhythmic groupings and silence through the existing generation, variation and sketch engines.
 
-## Phase 09 – Experimental Composition
+## Deferred work
 
-Evaluate emerging composition technologies.
-
-- Constrained Markov generation and intelligent candidate ranking.
-- Local machine-learning inference and preference-based musical generation.
-- Alternative symbolic composition approaches.
-
-Experimental features may enter the production application when they demonstrate meaningful creative benefits.
+The owner replaced Musical Input & AI Workflow with Experimental Composition and removed the separate Phase 09 plan. MIDI import, chord progression input, external AI integrations and service-specific workflows are deferred. Further development depends on practical musical use, project owner feedback and separate authorization.
 
 ## Roadmap governance
-
-The sequence may be refined, reordered, divided or reduced based on implementation findings, user feedback, musical evaluation, technological opportunities, architectural dependencies, security and maintenance considerations. The roadmap guides strategy and leaves implementation commitments to separately authorized tasks.
 
 Each implementation phase requires a separately authorized development task. Record approved changes here, significant decisions in [ADRs](decisions/), completed work in [phase records](phases/), and the actual handover in [project status](PROJECT_STATUS.md). Follow [AGENTS.md](../AGENTS.md) for development and verification.

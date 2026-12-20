@@ -4,6 +4,13 @@ Development changes and their relevant verification are recorded here. See [proj
 
 ## Unreleased – LoopForge 2.0 development cycle
 
+### 2026-12-20 – Phase 08 (1.0.008)
+
+- Added optional Experimental composition and one-time generation seed replay in Studio. Standard remains the default. Seeded harmonic approaches, changing upper harmony over repeated bass, mirrored fragments, instrumental replies, cross-rhythms and rests extend the existing engines.
+- Integrated Experimental with rerolls, Keep & Vary, sketch creation and section development. Experimental sketches carry selected layers through every section and can trade phrases in a contrasting passage. Optional settings and sketch locks round-trip through draft, Library and backup validation. Schema 2, dependencies and rendering remain unchanged.
+- Passed 84/84 regression tests, TypeScript, Vite, production Chrome including downloaded MIDI/WAV and JSON restoration, and 18 live/WAV comparisons with 1,716 matched attacks. Docker image verification remains blocked by local engine permissions. Subjective listening remains open.
+- [Phase 08](docs/phases/phase-08-experimental-composition.md) closes the planned modernization initiative. Musical Input & AI Workflow is deferred. See the [retrospective](docs/MODERNIZATION_RETROSPECTIVE.md) and [listening guide](docs/phases/phase-08-experimental-composition.md#listening-guide).
+
 ### 2026-12-20 – Phase 07 (1.0.007)
 
 - Added the source-based Song Sketch Engine, with Standard, Minimal and Progressive structures, exact source preservation, shared motif/variation/groove development, section energy and contextual transitions.

@@ -1,5 +1,5 @@
 # LoopForge
-Create simple loop ideas
+Generate an editable musical idea, keep the parts you like and develop a song sketch.
 
 ## Project documentation
 
@@ -9,7 +9,8 @@ LoopForge 2.0 develops the existing application toward musical idea development 
 - [Project status](docs/PROJECT_STATUS.md) – current version, phase, verification and recommended next task.
 - [Product vision](docs/PRODUCT_VISION.md) – intended creative experience and product direction.
 - [Architecture](docs/ARCHITECTURE.md) – current implementation and long-term musical architecture.
-- [Roadmap](docs/ROADMAP.md) – proposed development sequence.
+- [Roadmap](docs/ROADMAP.md) and [modernization retrospective](docs/MODERNIZATION_RETROSPECTIVE.md) – completed phases and remaining limitations.
+- [Phase 08 listening guide](docs/phases/phase-08-experimental-composition.md#listening-guide) – compare the same seeds in Studio.
 - [Architectural decisions](docs/decisions/) and [phase records](docs/phases/) – key decisions and completed development work.
 - [Historical assessments](docs/assessments/) and [changelog](CHANGELOG.md) – source references and development history.
 
@@ -92,6 +93,14 @@ Loop Forge is built to help you sketch loops quickly, shape them into usable ide
 ### Studio
 
 Studio is where you generate one loop at a time. Use the left sidebar to choose key, scale, tempo, loop length, mood, generation layers and sequence settings for the next new idea. Mood influences the harmonic vocabulary and expressive character. Current tempo changes the existing loop. Audible layers control monitoring. Reroll uses the current loop's musical context. Chord reroll varies the voicings and dynamics of the current progression, allowing the retained melody and bass to continue fitting it. Undo can recover the previous idea after Generate or Reroll.
+
+### Experimental composition
+
+Studio defaults to **Standard**. Choose **Experimental** under Generator Settings to explore a different chord, an answer from another instrument or a break in the rhythm. Changing the selector leaves the current idea intact. Generate starts a fresh loop and clears Keep.
+
+Try a Balanced C major verse at 110 BPM with four bars and the default sequence. Open **Replay a seed**, enter `14` and click **Generate from seed**. Switch Composition and repeat with the same seed. Listen for the melody taking over from the bass halfway through bar two. Try `8` for a harmonic turn or `4` for a mirrored melody. Match all settings when replaying. Save edited and developed ideas to the Library to retain the actual performance.
+
+To develop an existing loop, keep a part and try Moderate or Strong **Vary**. Subtle stays close. In Experimental, kept layers also stay intact throughout newly created sketches and their reroll buttons are disabled until you clear Keep. The song structure selector is independent of the composition mode. See the [listening guide](docs/phases/phase-08-experimental-composition.md#listening-guide) for more examples.
 
 ### Piano Roll
 

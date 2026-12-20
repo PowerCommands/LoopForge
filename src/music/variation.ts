@@ -1,10 +1,11 @@
 import { Chord, Note } from "tonal";
+import { EXPERIMENTAL_ENGINE_VERSION, withComposition } from "./experimental";
 import { applyGrooveToBeat, getRhythmicStepCount } from "./groove";
 import { developGroove } from "./groovePerformance";
 import { bassSymbol, buildProgression, getChordScaleNotes, getHarmonicContext, type HarmonicContext } from "./harmony";
 import { describeMusicalIdentity, developMelody } from "./motif";
 import { createGenerationSeed, createRandomStream, type RandomSource } from "./random";
-import type { ChordEvent, DrumEvent, GeneratedLoop, LayerName, LayerToggles, MusicalEvent, TimedNote, VariationStrength } from "./types";
+import type { ChordEvent, CompositionMode, DrumEvent, GeneratedLoop, LayerName, LayerToggles, MusicalEvent, TimedNote, VariationStrength } from "./types";
 
 export const VARIATION_ENGINE_VERSION = "6.0.0";
 const LAYERS = ["chords", "melody", "bass", "drums"] as const;
@@ -226,7 +227,10 @@ function varyChords(loop: GeneratedLoop, strength: VariationStrength, preserved:
     // interpretation changes the accompaniment into rhythmic question/answer
     // gestures, rebuilding attacks per span to prevent cumulative density.
     const spanEnd = intent.time + intent.duration;
-    const sourceAttacks = [...new Set(source.notes.map((note) => note.time))];
+    // A staggered entrance belongs to the same voicing. Recoloring must not
+    // expand each delayed voice into another full chord.
+    const sourceAttacks = [...new Set(source.notes.filter((note) => note.articulation !== "delayed").map((note) => note.time))];
+    if (!sourceAttacks.length) return fallback();
     const response = intent.bar % 2 === 1;
     const activeKeptLine = (preserved.bass && bass.length / intent.duration >= 1.5)
       || (preserved.melody && melody.length / intent.duration >= 1.5);
@@ -473,13 +477,15 @@ function subtlePerformance(
 /** Reinterpret a stored musical idea, with the original events as the source. */
 export function varyLoop(
   loop: GeneratedLoop, strength: VariationStrength, preservedLayers: LayerToggles, variationSeed = createGenerationSeed(),
+  composition: CompositionMode = loop.settings.composition ?? "standard",
 ): GeneratedLoop {
   if (LAYERS.every((layer) => preservedLayers[layer] || (layer === "chords" ? loop.chords.every((span) => !span.notes.length) : !loop[layer].length))) return loop;
   const seed = variationSeed >>> 0;
   const identity = describeMusicalIdentity(loop);
   const configuration = LAYERS.map((layer) => preservedLayers[layer] ? "1" : "0").join("");
   const revisionSeed = Math.floor(createRandomStream(seed, `${identity.fingerprint}:${strength}:${configuration}`)() * 0x100000000);
-  const id = `variation-${revisionSeed.toString(36)}-${seed.toString(36)}`;
+  const engineVersion = composition === "experimental" ? EXPERIMENTAL_ENGINE_VERSION : VARIATION_ENGINE_VERSION;
+  const id = `${composition === "experimental" ? "experimental-" : ""}variation-${revisionSeed.toString(36)}-${seed.toString(36)}`;
   const stream = (layer: LayerName) => createRandomStream(seed, `variation:${layer}:${identity.fingerprint}`);
   const chords = strength === "subtle" || preservedLayers.chords || loop.chords.every((span) => !span.notes.length)
     ? loop.chords : varyChords(loop, strength, preservedLayers, stream("chords"), `${id}-chords`);
@@ -494,7 +500,8 @@ export function varyLoop(
     : developMelody(loop, chords, bass, strength, stream("melody"), `${id}-melody`, keptAnchors);
   const drums = strength === "subtle" || preservedLayers.drums || !loop.drums.length ? loop.drums
     : varyDrums(loop, strength, stream("drums"), `${id}-drums`);
-  const performed = developGroove({ ...loop, chords, bass, melody, drums }, {
+  const settings = withComposition(loop.settings, composition);
+  const performed = developGroove({ ...loop, settings, chords, bass, melody, drums }, {
     mode: strength,
     keep: strength === "subtle" ? { ...preservedLayers, chords: true } : preservedLayers,
     seed: revisionSeed, source: loop,
@@ -505,16 +512,16 @@ export function varyLoop(
   const revisions = { ...(loop.generation?.layerRevisions ?? { chords: 0, melody: 0, bass: 0, drums: 0 }) };
   for (const layer of changed) revisions[layer] = Math.min(Number.MAX_SAFE_INTEGER, revisions[layer] + 1);
   return {
-    ...varied, id,
+    ...varied, id, settings,
     generation: {
       seed: loop.generation?.seed ?? Math.floor(createRandomStream(0, loop.id)() * 0x100000000),
-      engineVersion: VARIATION_ENGINE_VERSION,
+      engineVersion,
       layerRevisions: revisions,
       variation: {
         parentLoopId: loop.id,
         parentRevisionId: identity.fingerprint,
         seed,
-        engineVersion: VARIATION_ENGINE_VERSION,
+        engineVersion,
         strength,
         preservedLayers: { ...preservedLayers },
         motifId: identity.motifId,

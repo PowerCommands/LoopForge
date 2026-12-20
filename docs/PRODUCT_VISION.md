@@ -23,17 +23,20 @@ The primary measure of success is **how quickly a musician can discover a musica
 
 Studio supports the Keep, Vary and Develop stages. Musicians can keep the performed events of any combination of chords, melody, bass and drums, choose a subtle, moderate or strong interpretation of the current idea, and compare interpretations through undo and redo. The existing mood and sequence settings guide shared rhythmic relationships and expressive performance. A promising loop can become a multi-section song sketch with related motifs, controlled contrast and different musical roles. Musicians can preserve individual sections, develop alternatives and save the complete arrangement in the Library for further production.
 
-## Representative future experiences
+The optional Experimental composition mode gives familiar ideas unexpected harmonic movement, space and responses between instruments. A shared generation seed makes it easy to compare interpretations. Practical use and owner feedback will guide any future development after this modernization initiative.
 
-The following are examples of the intended direction. Feature selection and implementation remain subject to the [roadmap](ROADMAP.md) and separate development authorization.
+## Representative experiences
+
+These workflows are available for evaluation. See the [roadmap](ROADMAP.md) for their implementation records.
 
 - Generate a four-bar idea and keep its melody while exploring alternative harmonizations.
 - Preserve a bassline while changing the surrounding arrangement.
 - Develop a recognizable motif or hook through repetition and variation.
 - Explore different rhythmic interpretations and change musical character while preserving identity.
 - Create related verses and choruses with meaningful contrasts and transitions.
-- Import an existing musical fragment and develop it into a coherent song sketch.
-- Export editable MIDI to a DAW or suitable musical material for external AI music services.
+- Export editable MIDI and rendered audio to a DAW.
+
+Developing imported fragments, chord progression input and service-specific AI workflows are deferred.
 
 ## Product boundaries and differentiation
 
@@ -54,4 +57,4 @@ Alongside time to discover an inspiring idea, evaluate:
 - Safe preservation of accepted ideas and the ability to explore alternatives.
 - Reliable playback and export of useful, editable musical material.
 
-Automated correctness and actual listening evaluation serve complementary roles. The [architecture](ARCHITECTURE.md) describes the present technical foundation and the [roadmap](ROADMAP.md) identifies the proposed path toward this experience.
+Automated correctness and actual listening evaluation serve complementary roles. The [architecture](ARCHITECTURE.md) describes the technical foundation and the [listening guide](phases/phase-08-experimental-composition.md#listening-guide) provides repeatable examples.

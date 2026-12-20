@@ -38,6 +38,7 @@ export function parseLoopSettings(value: unknown, fallbackLength?: LoopLength, r
     length: record.length ?? fallbackLength ?? DEFAULT_SETTINGS.length,
   } as unknown as Partial<LoopSettings>);
 
+  if (record.composition !== settings.composition) throw new Error("Invalid composition mode.");
   if (typeof settings.key !== "string" || !Note.pitchClass(settings.key) || Note.pitchClass(settings.key) !== settings.key || !MOODS.includes(settings.mood)) {
     throw new Error("Loop key or mood is invalid.");
   }

@@ -1,6 +1,6 @@
 import { requireBoolean, requireId, requireInteger, requireRecord, requireString } from "./documentValidation";
 import { SONG_SECTION_ROLE_OPTIONS, SONG_STRUCTURE_OPTIONS } from "./constants";
-import { parseMusicalDocument } from "./musicalDocument";
+import { parseLayerToggles, parseMusicalDocument } from "./musicalDocument";
 import type { GeneratedLoop, SavedLoop, SongSectionMetadata } from "./types";
 
 export function getDefaultLoopName(savedLoops: SavedLoop[]): string {
@@ -65,6 +65,7 @@ function parseSongSection(value: unknown): SongSectionMetadata {
     seed: requireInteger(record.seed, "Song section seed", 0, 0xffffffff),
     engineVersion: requireId(record.engineVersion, "Song sketch engine version"),
     kept: requireBoolean(record.kept, "Song section keep"),
+    ...(record.preservedLayers !== undefined && { preservedLayers: parseLayerToggles(record.preservedLayers) }),
   };
 }
 
